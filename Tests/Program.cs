@@ -4,8 +4,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Windows;
 using BG3ModdingDashboard.Models;
 using BG3ModdingDashboard.Services;
+using BG3ModdingDashboard.Views;
 
 namespace BG3ModdingDashboard.Tests;
 
@@ -42,6 +44,7 @@ internal static class Program
         throw new InvalidOperationException($"Expected {typeof(TEx).Name}: {message}");
     }
 
+    [STAThread]
     private static int Main()
     {
         Console.OutputEncoding = Encoding.UTF8;
@@ -54,8 +57,9 @@ internal static class Program
             TestLauncherServiceWithMocks(tempDir.FullName);
             TestTodosNotesSettingsAndSections(tempDir.FullName);
             TestIconLibraryGeometries();
+            TestWpfXamlInstantiation();
 
-            Console.WriteLine("ALL 5 TEST SUITES PASSED.");
+            Console.WriteLine("ALL 6 TEST SUITES PASSED.");
             return 0;
         }
         finally
@@ -264,5 +268,43 @@ internal static class Program
             Assert(geom is not null && !geom.IsEmpty(), $"Icon geometry empty for {icon.Id}");
         }
         Console.WriteLine("PASS: TestIconLibraryGeometries");
+    }
+
+    private static void TestWpfXamlInstantiation()
+    {
+        var baseCfgPath = Path.Combine(AppContext.BaseDirectory, "dashboard_config.json");
+        var cfgExisted = File.Exists(baseCfgPath);
+
+        try
+        {
+            var app = Application.Current ?? new Application();
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri(
+                    "pack://application:,,,/BG3ModdingDashboard;component/Theme/DarkRpgTheme.xaml",
+                    UriKind.Absolute),
+            });
+
+            var mainWindow = new MainWindow();
+            mainWindow.Close();
+
+            var seed = ConfigService.CreateDefaultConfig();
+            var newDialog = new CardEditorDialog(seed.Sections);
+            newDialog.Close();
+
+            var bg3Split = seed.Cards.First(c => c.Type == CardTypes.SplitApp);
+            var editDialog = new CardEditorDialog(seed.Sections, bg3Split);
+            editDialog.Close();
+
+            Console.WriteLine("PASS: TestWpfXamlInstantiation");
+        }
+        finally
+        {
+            if (!cfgExisted && File.Exists(baseCfgPath))
+            {
+                File.Delete(baseCfgPath);
+            }
+        }
     }
 }

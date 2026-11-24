@@ -163,7 +163,7 @@
                                   Width="15"
                                   Height="15"
                                   Stretch="Uniform"
-                                  Stroke="CurrentColor"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                   StrokeThickness="1.8"
                                   Margin="0,0,7,0"
                                   VerticalAlignment="Center"/>
