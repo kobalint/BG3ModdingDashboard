@@ -1,0 +1,268 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using BG3ModdingDashboard.Models;
+using BG3ModdingDashboard.Services;
+
+namespace BG3ModdingDashboard.Tests;
+
+internal sealed class MockProcessStarter : IProcessStarter
+{
+    public List<ProcessStartInfo> Started { get; } = new();
+
+    public void Start(ProcessStartInfo startInfo)
+    {
+        Started.Add(startInfo);
+    }
+}
+
+internal static class Program
+{
+    private static void Assert(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException("ASSERTION FAILED: " + message);
+        }
+    }
+
+    private static void AssertThrows<TEx>(Action action, string message) where TEx : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (TEx)
+        {
+            return;
+        }
+        throw new InvalidOperationException($"Expected {typeof(TEx).Name}: {message}");
+    }
+
+    private static int Main()
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        var tempDir = Directory.CreateTempSubdirectory("bg3_dash_test_");
+
+        try
+        {
+            TestDefaultSeedAndUtf8Persistence(tempDir.FullName);
+            TestValidatorsAndCardCrud(tempDir.FullName);
+            TestLauncherServiceWithMocks(tempDir.FullName);
+            TestTodosNotesSettingsAndSections(tempDir.FullName);
+            TestIconLibraryGeometries();
+
+            Console.WriteLine("ALL 5 TEST SUITES PASSED.");
+            return 0;
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    private static void TestDefaultSeedAndUtf8Persistence(string root)
+    {
+        var cfgPath = Path.Combine(root, "seed_config.json");
+        var store = new ConfigService(cfgPath);
+        var cfg = store.Load();
+
+        Assert(File.Exists(cfgPath), "dashboard_config.json should be created on first load");
+        Assert(cfg.Sections.Count == 4, "Should have 4 default sections");
+        Assert(cfg.Sections[0].Title == "Játék & Eszközök", "Hungarian section title preserved");
+        Assert(cfg.Cards.Count == 13, "Should have 13 default cards");
+
+        var bg3 = cfg.Cards.FirstOrDefault(c => c.Id == "bg3-game");
+        Assert(bg3 is not null && bg3.Type == CardTypes.SplitApp, "BG3 split card missing");
+        Assert(bg3!.Left?.Label == "Vulkan / Main", "Left split label mismatch");
+        Assert(bg3.Right?.Label == "DX11", "Right split label mismatch");
+
+        var rawJson = File.ReadAllText(cfgPath, Encoding.UTF8);
+        Assert(rawJson.Contains("Játék & Eszközök", StringComparison.Ordinal), "UTF-8 Hungarian characters must not be escaped");
+        Console.WriteLine("PASS: TestDefaultSeedAndUtf8Persistence");
+    }
+
+    private static void TestValidatorsAndCardCrud(string root)
+    {
+        Assert(InputValidator.SanitizePath("  \"C:\\Modding\\Test Dir\"  ") == @"C:\Modding\Test Dir", "Quote stripping failed");
+
+        Assert(InputValidator.TryValidateHttpUrl("https://drive.google.com/drive/my-drive", out _, out _), "Valid https URL failed");
+        Assert(!InputValidator.TryValidateHttpUrl("ftp://bad.example", out _, out _), "ftp URL should fail");
+        Assert(!InputValidator.TryValidateHttpUrl("javascript:alert(1)", out _, out _), "javascript URL should fail");
+        Assert(!InputValidator.TryValidateHttpUrl("not a url", out _, out _), "invalid URL should fail");
+
+        var cfgPath = Path.Combine(root, "crud_config.json");
+        var store = new ConfigService(cfgPath);
+        var cfg = store.Load();
+
+        var folder = store.AddCard(cfg, new CardConfig
+        {
+            SectionId = "art_3d",
+            Type = CardTypes.Folder,
+            Title = "Teszt Mappa",
+            Path = " \"C:\\Modding\\Assets\" ",
+            Icon = "folder",
+            AccentColor = "#38B87C",
+        });
+        Assert(folder.Path == @"C:\Modding\Assets", "Sanitized path not saved");
+        Assert(folder.AccentColor == "#38b87c", "Accent color normalized");
+
+        var split = store.AddCard(cfg, new CardConfig
+        {
+            SectionId = "game_tools",
+            Type = CardTypes.SplitApp,
+            Title = "Split Teszt",
+            Icon = "dragon",
+            AccentColor = "#d4a853",
+            Left = new SplitSideConfig { Label = "Bal", Path = @"C:\A\left.exe" },
+            Right = new SplitSideConfig { Label = "Jobb", Path = @"C:\B\right.exe" },
+        });
+
+        var updated = store.UpdateCard(cfg, split.Id, new CardConfig
+        {
+            SectionId = "game_tools",
+            Type = CardTypes.SplitApp,
+            Title = "Split Frissítve",
+            Icon = "swords",
+            AccentColor = "#e05263",
+            Left = new SplitSideConfig { Label = "Vulkan Új", Path = @"C:\A\v.exe" },
+            Right = new SplitSideConfig { Label = "DX11 Új", Path = @"C:\B\dx.exe" },
+        });
+        Assert(updated.Left?.Label == "Vulkan Új" && updated.Right?.Label == "DX11 Új", "Split update failed");
+
+        // Reorder across sections
+        store.MoveCardToSectionEnd(cfg, folder.Id, "custom");
+        var reloaded = store.Load();
+        var reloadedFolder = reloaded.Cards.First(c => c.Id == folder.Id);
+        Assert(reloadedFolder.SectionId == "custom", "Cross-section move did not persist");
+
+        // Move within section
+        var moved = store.MoveCardWithinSection(reloaded, folder.Id, -1);
+        Assert(moved, "Move within section should succeed");
+
+        store.DeleteCard(reloaded, folder.Id);
+        store.DeleteCard(reloaded, split.Id);
+        AssertThrows<KeyNotFoundException>(() => store.DeleteCard(reloaded, split.Id), "Deleting missing card should throw");
+
+        Console.WriteLine("PASS: TestValidatorsAndCardCrud");
+    }
+
+    private static void TestLauncherServiceWithMocks(string root)
+    {
+        var realFolder = Path.Combine(root, "MyModFolder");
+        Directory.CreateDirectory(realFolder);
+
+        var appDirA = Path.Combine(root, "AppA");
+        var appDirB = Path.Combine(root, "AppB");
+        Directory.CreateDirectory(appDirA);
+        Directory.CreateDirectory(appDirB);
+        var exeA = Path.Combine(appDirA, "tool_a.exe");
+        var exeB = Path.Combine(appDirB, "tool_b.exe");
+        File.WriteAllText(exeA, "stub");
+        File.WriteAllText(exeB, "stub");
+
+        var starter = new MockProcessStarter();
+        var launcher = new LauncherService(starter);
+
+        // Folder launch
+        launcher.LaunchCard(new CardConfig { Id = "f1", Type = CardTypes.Folder, Title = "Mappa", Path = realFolder });
+        Assert(starter.Started.Last().FileName == realFolder && starter.Started.Last().UseShellExecute, "Folder launch mismatch");
+
+        // Missing folder error
+        AssertThrows<LaunchException>(() =>
+            launcher.LaunchCard(new CardConfig { Id = "f2", Type = CardTypes.Folder, Title = "Missing", Path = Path.Combine(root, "MissingDir") }),
+            "Missing folder must throw LaunchException");
+
+        // App launch with WorkingDirectory
+        launcher.LaunchCard(new CardConfig
+        {
+            Id = "a1",
+            Type = CardTypes.App,
+            Title = "App A",
+            Path = exeA,
+            Args = new List<string> { "-fast" },
+        });
+        var appPsi = starter.Started.Last();
+        Assert(appPsi.FileName == exeA && appPsi.WorkingDirectory == appDirA && !appPsi.UseShellExecute, "App WorkingDirectory mismatch");
+        Assert(appPsi.ArgumentList.Count == 1 && appPsi.ArgumentList[0] == "-fast", "App args mismatch");
+
+        // Missing exe error
+        AssertThrows<LaunchException>(() =>
+            launcher.LaunchCard(new CardConfig { Id = "a2", Type = CardTypes.App, Title = "MissingExe", Path = Path.Combine(root, "none.exe") }),
+            "Missing exe must throw LaunchException");
+
+        // Split app left & right
+        var split = new CardConfig
+        {
+            Id = "s1",
+            Type = CardTypes.SplitApp,
+            Title = "BG3",
+            Left = new SplitSideConfig { Label = "Vulkan", Path = exeA },
+            Right = new SplitSideConfig { Label = "DX11", Path = exeB },
+        };
+        launcher.LaunchCard(split, "left");
+        Assert(starter.Started.Last().FileName == exeA && starter.Started.Last().WorkingDirectory == appDirA, "Split left mismatch");
+        launcher.LaunchCard(split, "right");
+        Assert(starter.Started.Last().FileName == exeB && starter.Started.Last().WorkingDirectory == appDirB, "Split right mismatch");
+
+        // Link launch
+        launcher.LaunchCard(new CardConfig { Id = "l1", Type = CardTypes.Link, Title = "Drive", Url = "https://drive.google.com/drive/my-drive" });
+        Assert(starter.Started.Last().FileName == "https://drive.google.com/drive/my-drive" && starter.Started.Last().UseShellExecute, "Link launch mismatch");
+
+        // LaunchAll partial success + failure
+        var cfg = new DashboardConfig
+        {
+            Cards = new List<CardConfig>
+            {
+                new() { Id = "ok1", Type = CardTypes.App, Title = "OK App", Path = exeA, IncludeInLaunchAll = true },
+                new() { Id = "bad1", Type = CardTypes.App, Title = "Bad App", Path = @"C:\Missing\bad.exe", IncludeInLaunchAll = true },
+                new() { Id = "skip1", Type = CardTypes.App, Title = "Skip App", Path = exeB, IncludeInLaunchAll = false },
+            },
+        };
+        var summary = launcher.LaunchAll(cfg);
+        Assert(summary.Launched.Count == 1 && summary.Launched[0].CardId == "ok1", "LaunchAll launched count mismatch");
+        Assert(summary.Failed.Count == 1 && summary.Failed[0].CardId == "bad1", "LaunchAll failed count mismatch");
+
+        Console.WriteLine("PASS: TestLauncherServiceWithMocks");
+    }
+
+    private static void TestTodosNotesSettingsAndSections(string root)
+    {
+        var cfgPath = Path.Combine(root, "notes_config.json");
+        var store = new ConfigService(cfgPath);
+        var cfg = store.Load();
+
+        var t1 = store.AddTodo(cfg, "DDS ikon export");
+        var t2 = store.AddTodo(cfg, "Pak tesztelés");
+        store.UpdateTodo(cfg, t1.Id, text: "DDS ikon export kész", done: true);
+        var cleared = store.ClearCompletedTodos(cfg);
+        Assert(cleared >= 1, "Should clear completed TODO");
+        Assert(cfg.Todos.All(t => t.Id != t1.Id) && cfg.Todos.Any(t => t.Id == t2.Id), "Remaining TODO mismatch");
+
+        store.DeleteTodo(cfg, t2.Id);
+        store.UpdateNotes(cfg, "Árvíztűrő tükörfúrógép\nMod ID: 12345");
+        store.UpdateNotesPanelOpen(cfg, false);
+        store.SetSectionCollapsed(cfg, "art_3d", true);
+
+        var reloaded = store.Load();
+        Assert(reloaded.Notes.Contains("Árvíztűrő", StringComparison.Ordinal), "Notes UTF-8 persistence failed");
+        Assert(!reloaded.Settings.NotesPanelOpen, "Settings persistence failed");
+        Assert(reloaded.Sections.First(s => s.Id == "art_3d").Collapsed, "Section collapsed persistence failed");
+
+        Console.WriteLine("PASS: TestTodosNotesSettingsAndSections");
+    }
+
+    private static void TestIconLibraryGeometries()
+    {
+        Assert(IconLibrary.All.Count == 19, "Expected 19 icons");
+        foreach (var icon in IconLibrary.All)
+        {
+            var geom = IconLibrary.GetGeometry(icon.Id);
+            Assert(geom is not null && !geom.IsEmpty(), $"Icon geometry empty for {icon.Id}");
+        }
+        Console.WriteLine("PASS: TestIconLibraryGeometries");
+    }
+}

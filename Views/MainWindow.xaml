@@ -1,0 +1,377 @@
+<Window x:Class="BG3ModdingDashboard.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Baldur's Gate 3 Modding Dashboard"
+        Width="1380"
+        Height="860"
+        MinWidth="920"
+        MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BgCanvasBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}"
+        FontFamily="{StaticResource SansFont}">
+
+    <Grid>
+        <!-- Ambient RPG Canvas Gradient -->
+        <Grid.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#12141E" Offset="0"/>
+                <GradientStop Color="#0B0D13" Offset="0.45"/>
+                <GradientStop Color="#0E121D" Offset="1"/>
+            </LinearGradientBrush>
+        </Grid.Background>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Top Sticky Quick-Action Bar -->
+        <Border Grid.Row="0"
+                Background="#E60E111A"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="22,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Brand Emblem & Title -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,20,0">
+                    <Border Width="40"
+                            Height="40"
+                            CornerRadius="10"
+                            BorderBrush="#59D4A853"
+                            BorderThickness="1"
+                            Margin="0,0,12,0">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#38D4A853" Offset="0"/>
+                                <GradientStop Color="#0AD4A853" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <Path Data="M12 2 L20 7 L20 17 L12 22 L4 17 L4 7 Z M12 2 V22 M4 7 L12 12 L20 7 M4 17 L12 12 L20 17"
+                              Width="22"
+                              Height="22"
+                              Stretch="Uniform"
+                              Stroke="{StaticResource GoldBrightBrush}"
+                              StrokeThickness="1.7"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              StrokeLineJoin="Round"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="BG3 Modding Dashboard"
+                                   FontFamily="{StaticResource DisplayFont}"
+                                   FontSize="18"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource GoldBrightBrush}"/>
+                        <TextBlock Text="Baldur's Gate 3 Gyorsindító &amp; Munkapanelek"
+                                   FontSize="11.5"
+                                   Foreground="{StaticResource TextMutedBrush}"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Live Search Box -->
+                <Grid Grid.Column="1" MaxWidth="460" Margin="8,0,20,0" VerticalAlignment="Center">
+                    <TextBox x:Name="SearchTextBox"
+                             Style="{StaticResource DarkTextBoxStyle}"
+                             Height="38"
+                             Padding="32,7,32,7"
+                             TextChanged="OnSearchTextChanged"/>
+                    <Path Data="M11 3 A8 8 0 1 0 11 19 A8 8 0 1 0 11 3 Z M21 21 L16.65 16.65"
+                          Width="15"
+                          Height="15"
+                          Stretch="Uniform"
+                          Stroke="{StaticResource TextMutedBrush}"
+                          StrokeThickness="2"
+                          Margin="11,0,0,0"
+                          HorizontalAlignment="Left"
+                          VerticalAlignment="Center"
+                          IsHitTestVisible="False"/>
+                    <TextBlock x:Name="SearchPlaceholder"
+                               Text="Keresés név, útvonal vagy típus alapján... (Ctrl+K)"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               FontSize="13"
+                               Margin="34,0,34,0"
+                               VerticalAlignment="Center"
+                               IsHitTestVisible="False"/>
+                    <Button x:Name="SearchClearButton"
+                            Visibility="Collapsed"
+                            Width="22"
+                            Height="22"
+                            Margin="0,0,8,0"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource IconSquareButtonStyle}"
+                            ToolTip="Keresés törlése"
+                            Click="OnSearchClearClick">
+                        <TextBlock Text="×" FontSize="15" FontWeight="Bold" Margin="0,-2,0,0"/>
+                    </Button>
+                </Grid>
+
+                <!-- Topbar Action Buttons -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="LaunchAllButton"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,10,0"
+                            ToolTip="Kijelölt alap modding eszközök elindítása egyszerre"
+                            Click="OnLaunchAllClick">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="M5 3 L19 12 L5 21 Z"
+                                  Width="13"
+                                  Height="13"
+                                  Stretch="Uniform"
+                                  Fill="{StaticResource GoldAccentBrush}"
+                                  Margin="0,0,8,0"
+                                  VerticalAlignment="Center"/>
+                            <TextBlock Text="Minden eszköz indítása" VerticalAlignment="Center"/>
+                            <Border Background="#1FFFFFFF" CornerRadius="9" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="LaunchAllCountText" Text="0" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </Border>
+                        </StackPanel>
+                    </Button>
+
+                    <Button Style="{StaticResource PrimaryButtonStyle}"
+                            Margin="0,0,10,0"
+                            Click="OnNewCardClick">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="M12 5 V19 M5 12 H19"
+                                  Width="14"
+                                  Height="14"
+                                  Stretch="Uniform"
+                                  Stroke="#13110C"
+                                  StrokeThickness="2.4"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Margin="0,0,7,0"
+                                  VerticalAlignment="Center"/>
+                            <TextBlock Text="Új gomb" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="ToggleNotesButton"
+                            Style="{StaticResource GhostButtonStyle}"
+                            Click="OnToggleNotesClick">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="M14 2 H6 A2 2 0 0 0 4 4 V20 A2 2 0 0 0 6 22 H18 A2 2 0 0 0 20 20 V8 Z M14 2 V8 H20 M16 13 H8 M16 17 H8"
+                                  Width="15"
+                                  Height="15"
+                                  Stretch="Uniform"
+                                  Stroke="CurrentColor"
+                                  StrokeThickness="1.8"
+                                  Margin="0,0,7,0"
+                                  VerticalAlignment="Center"/>
+                            <TextBlock Text="Jegyzetek &amp; TODO" VerticalAlignment="Center"/>
+                            <Border Background="#1FFFFFFF" CornerRadius="9" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="TodoOpenCountText" Text="0" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </Border>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Main Workspace -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Dashboard Card Grid Area -->
+            <ScrollViewer x:Name="MainScrollViewer"
+                          Grid.Column="0"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          SizeChanged="OnMainViewportSizeChanged">
+                <StackPanel Margin="26,22,26,44" MaxWidth="1520">
+                    <StackPanel x:Name="SectionsHost"/>
+
+                    <StackPanel x:Name="EmptySearchState" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,60,0,0">
+                        <TextBlock Text="Nincs a keresésnek megfelelő gomb."
+                                   FontSize="15"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,12"/>
+                        <Button Content="Keresés törlése"
+                                Style="{StaticResource GhostButtonStyle}"
+                                HorizontalAlignment="Center"
+                                Click="OnSearchClearClick"/>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Collapsible Modding Jegyzet & TODO Sidebar -->
+            <Border x:Name="NotesDrawer"
+                    Grid.Column="1"
+                    Width="370"
+                    Background="{StaticResource BgElevatedBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="1,0,0,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Drawer Header -->
+                    <Border Grid.Row="0" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="16,13">
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="M9 11 L12 14 L22 4 M21 12 V19 A2 2 0 0 1 19 21 H5 A2 2 0 0 1 3 19 V5 A2 2 0 0 1 5 3 H16"
+                                      Width="16"
+                                      Height="16"
+                                      Stretch="Uniform"
+                                      Stroke="{StaticResource GoldAccentBrush}"
+                                      StrokeThickness="2"
+                                      Margin="0,0,9,0"
+                                      VerticalAlignment="Center"/>
+                                <TextBlock Text="Modding Jegyzet &amp; TODO"
+                                           FontFamily="{StaticResource DisplayFont}"
+                                           FontSize="15"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource GoldBrightBrush}"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <Button Style="{StaticResource IconSquareButtonStyle}"
+                                    HorizontalAlignment="Right"
+                                    ToolTip="Panel összecsukása"
+                                    Click="OnCloseNotesClick">
+                                <TextBlock Text="×" FontSize="17" Margin="0,-2,0,0"/>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <!-- Drawer Body -->
+                    <Grid Grid.Row="1" Margin="14,14,14,16">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="14"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- TODO Panel -->
+                        <Border Grid.Row="0"
+                                Background="#8C0B0D13"
+                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="12">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,9">
+                                    <TextBlock Text="Teendők (TODO)" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    <TextBlock x:Name="TodoSummaryText"
+                                               Text="0 / 0 kész"
+                                               FontSize="11.5"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               HorizontalAlignment="Right"
+                                               VerticalAlignment="Center"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,9">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="6"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="TodoNewTextBox"
+                                             Style="{StaticResource DarkTextBoxStyle}"
+                                             Height="32"
+                                             Padding="9,4"
+                                             KeyDown="OnTodoNewKeyDown"
+                                             TextChanged="OnTodoNewTextChanged"/>
+                                    <TextBlock x:Name="TodoNewPlaceholder"
+                                               Text="Új teendő hozzáadása..."
+                                               FontSize="12.5"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               Margin="11,0,8,0"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False"/>
+                                    <Button Grid.Column="2"
+                                            Content="+"
+                                            Style="{StaticResource PrimaryButtonStyle}"
+                                            MinHeight="32"
+                                            Height="32"
+                                            Width="34"
+                                            Padding="0"
+                                            FontSize="16"
+                                            ToolTip="Teendő hozzáadása"
+                                            Click="OnAddTodoClick"/>
+                                </Grid>
+
+                                <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
+                                    <StackPanel x:Name="TodoListHost"/>
+                                </ScrollViewer>
+
+                                <Button x:Name="ClearCompletedButton"
+                                        Content="Kész teendők törlése"
+                                        Style="{StaticResource GhostButtonStyle}"
+                                        MinHeight="30"
+                                        Height="30"
+                                        Padding="10,4"
+                                        FontSize="12"
+                                        HorizontalAlignment="Right"
+                                        Margin="0,8,0,0"
+                                        Click="OnClearCompletedClick"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Quick Notes Panel -->
+                        <Border Grid.Row="2"
+                                Background="#8C0B0D13"
+                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="12">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" Margin="0,0,0,9">
+                                    <TextBlock Text="Gyorsjegyzet" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                    <Border x:Name="NotesStatusBadge"
+                                            HorizontalAlignment="Right"
+                                            CornerRadius="10"
+                                            Padding="8,2"
+                                            Background="{StaticResource SuccessSoftBrush}">
+                                        <TextBlock x:Name="NotesStatusText" Text="Mentve ✓" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource SuccessBrush}"/>
+                                    </Border>
+                                </Grid>
+
+                                <TextBox x:Name="NotesTextBox"
+                                         Grid.Row="1"
+                                         Style="{StaticResource DarkTextBoxStyle}"
+                                         FontFamily="{StaticResource MonoFont}"
+                                         FontSize="12.5"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         VerticalContentAlignment="Top"
+                                         VerticalScrollBarVisibility="Auto"
+                                         Padding="10,9"
+                                         TextChanged="OnNotesTextChanged"
+                                         LostFocus="OnNotesLostFocus"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Toast Notification Stack -->
+        <StackPanel x:Name="ToastStack"
+                    Grid.Row="1"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,22,22"
+                    MaxWidth="400"
+                    Panel.ZIndex="100"/>
+    </Grid>
+</Window>

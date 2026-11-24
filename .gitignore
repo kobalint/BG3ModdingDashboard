@@ -1,0 +1,18 @@
+# .NET / Visual Studio build artifacts
+bin/
+obj/
+publish/
+.vs/
+.vscode/
+*.user
+*.suo
+*.pdb
+*.cache
+*.log
+*.tmp
+
+# Built single-file executable (rebuildable via build_exe.bat)
+/BG3ModdingDashboard.exe
+
+# User-specific runtime config, local paths, notes & TODOs (auto-generated on first run)
+/dashboard_config.json
