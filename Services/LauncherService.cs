@@ -106,19 +106,39 @@ public sealed class LauncherService
 
         var fullPath = Path.GetFullPath(resolved);
         var workingDir = Path.GetDirectoryName(fullPath) ?? string.Empty;
+        var ext = Path.GetExtension(fullPath);
+        var isDirectExecutable = ext.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".com", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".bat", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase);
 
-        var psi = new ProcessStartInfo
+        ProcessStartInfo psi;
+        if (isDirectExecutable)
         {
-            FileName = fullPath,
-            WorkingDirectory = workingDir,
-            UseShellExecute = false,
-        };
-        if (args is not null)
-        {
-            foreach (var arg in args)
+            psi = new ProcessStartInfo
             {
-                psi.ArgumentList.Add(arg);
+                FileName = fullPath,
+                WorkingDirectory = workingDir,
+                UseShellExecute = false,
+            };
+            if (args is not null)
+            {
+                foreach (var arg in args)
+                {
+                    psi.ArgumentList.Add(arg);
+                }
             }
+        }
+        else
+        {
+            // Shell-open shortcuts (.lnk), scripts, or project files via their Windows handler.
+            psi = new ProcessStartInfo
+            {
+                FileName = fullPath,
+                WorkingDirectory = workingDir,
+                Arguments = InputValidator.FormatArguments(args),
+                UseShellExecute = true,
+            };
         }
 
         try

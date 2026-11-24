@@ -51,8 +51,13 @@ public sealed class ConfigService
                 Save(config);
             }
             config.Settings ??= new AppSettings();
+            config.Settings.AppIconStyle = GlobalIconStyles.Normalize(config.Settings.AppIconStyle);
             config.Sections ??= new List<SectionConfig>();
             config.Cards ??= new List<CardConfig>();
+            foreach (var card in config.Cards)
+            {
+                card.IconMode = IconModes.Normalize(card.IconMode);
+            }
             config.Todos ??= new List<TodoItem>();
             config.Notes ??= string.Empty;
             return config;
@@ -307,6 +312,35 @@ public sealed class ConfigService
         lock (_lock)
         {
             config.Settings.NotesPanelOpen = isOpen;
+            Save(config);
+        }
+    }
+
+    public void UpdateCompactMode(DashboardConfig config, bool compactMode)
+    {
+        lock (_lock)
+        {
+            config.Settings.CompactMode = compactMode;
+            Save(config);
+        }
+    }
+
+    public void UpdateAppIconStyle(DashboardConfig config, string appIconStyle)
+    {
+        lock (_lock)
+        {
+            config.Settings.AppIconStyle = GlobalIconStyles.Normalize(appIconStyle);
+            Save(config);
+        }
+    }
+
+    public void UpdateCardIconMode(DashboardConfig config, string cardId, string iconMode)
+    {
+        lock (_lock)
+        {
+            var card = config.Cards.FirstOrDefault(c => c.Id == cardId)
+                ?? throw new KeyNotFoundException($"A megadott gomb nem található: {cardId}");
+            card.IconMode = IconModes.Normalize(iconMode);
             Save(config);
         }
     }

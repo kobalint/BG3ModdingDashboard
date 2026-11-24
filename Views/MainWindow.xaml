@@ -4,12 +4,18 @@
         Title="Baldur's Gate 3 Modding Dashboard"
         Width="1380"
         Height="860"
-        MinWidth="920"
-        MinHeight="640"
+        MinWidth="420"
+        MinHeight="360"
+        AllowDrop="True"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BgCanvasBrush}"
         Foreground="{StaticResource TextPrimaryBrush}"
-        FontFamily="{StaticResource SansFont}">
+        FontFamily="{StaticResource SansFont}"
+        DragEnter="OnWindowDragOver"
+        DragOver="OnWindowDragOver"
+        DragLeave="OnWindowDragLeave"
+        Drop="OnWindowDrop"
+        SizeChanged="OnWindowSizeChanged">
 
     <Grid>
         <!-- Ambient RPG Canvas Gradient -->
@@ -31,22 +37,16 @@
                 Background="#E60E111A"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="22,12">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-
+                Padding="16,10">
+            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <!-- Brand Emblem & Title -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,20,0">
-                    <Border Width="40"
-                            Height="40"
-                            CornerRadius="10"
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,16,4">
+                    <Border Width="36"
+                            Height="36"
+                            CornerRadius="9"
                             BorderBrush="#59D4A853"
                             BorderThickness="1"
-                            Margin="0,0,12,0">
+                            Margin="0,0,10,0">
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                                 <GradientStop Color="#38D4A853" Offset="0"/>
@@ -54,8 +54,8 @@
                             </LinearGradientBrush>
                         </Border.Background>
                         <Path Data="M12 2 L20 7 L20 17 L12 22 L4 17 L4 7 Z M12 2 V22 M4 7 L12 12 L20 7 M4 17 L12 12 L20 17"
-                              Width="22"
-                              Height="22"
+                              Width="20"
+                              Height="20"
                               Stretch="Uniform"
                               Stroke="{StaticResource GoldBrightBrush}"
                               StrokeThickness="1.7"
@@ -68,25 +68,26 @@
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="BG3 Modding Dashboard"
                                    FontFamily="{StaticResource DisplayFont}"
-                                   FontSize="18"
+                                   FontSize="16.5"
                                    FontWeight="Bold"
                                    Foreground="{StaticResource GoldBrightBrush}"/>
-                        <TextBlock Text="Baldur's Gate 3 Gyorsindító &amp; Munkapanelek"
-                                   FontSize="11.5"
+                        <TextBlock x:Name="BrandSubtitle"
+                                   Text="Baldur's Gate 3 Gyorsindító &amp; Munkapanelek"
+                                   FontSize="11"
                                    Foreground="{StaticResource TextMutedBrush}"/>
                     </StackPanel>
                 </StackPanel>
 
                 <!-- Live Search Box -->
-                <Grid Grid.Column="1" MaxWidth="460" Margin="8,0,20,0" VerticalAlignment="Center">
+                <Grid x:Name="SearchBoxContainer" Width="280" Margin="0,4,14,4" VerticalAlignment="Center">
                     <TextBox x:Name="SearchTextBox"
                              Style="{StaticResource DarkTextBoxStyle}"
-                             Height="38"
-                             Padding="32,7,32,7"
+                             Height="36"
+                             Padding="32,6,30,6"
                              TextChanged="OnSearchTextChanged"/>
                     <Path Data="M11 3 A8 8 0 1 0 11 19 A8 8 0 1 0 11 3 Z M21 21 L16.65 16.65"
-                          Width="15"
-                          Height="15"
+                          Width="14"
+                          Height="14"
                           Stretch="Uniform"
                           Stroke="{StaticResource TextMutedBrush}"
                           StrokeThickness="2"
@@ -95,17 +96,17 @@
                           VerticalAlignment="Center"
                           IsHitTestVisible="False"/>
                     <TextBlock x:Name="SearchPlaceholder"
-                               Text="Keresés név, útvonal vagy típus alapján... (Ctrl+K)"
+                               Text="Keresés... (Ctrl+K)"
                                Foreground="{StaticResource TextMutedBrush}"
-                               FontSize="13"
-                               Margin="34,0,34,0"
+                               FontSize="12.5"
+                               Margin="33,0,30,0"
                                VerticalAlignment="Center"
                                IsHitTestVisible="False"/>
                     <Button x:Name="SearchClearButton"
                             Visibility="Collapsed"
                             Width="22"
                             Height="22"
-                            Margin="0,0,8,0"
+                            Margin="0,0,6,0"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Center"
                             Style="{StaticResource IconSquareButtonStyle}"
@@ -116,40 +117,80 @@
                 </Grid>
 
                 <!-- Topbar Action Buttons -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="LaunchAllButton"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            Margin="0,0,10,0"
+                            Margin="0,4,8,4"
+                            Padding="11,6"
                             ToolTip="Kijelölt alap modding eszközök elindítása egyszerre"
                             Click="OnLaunchAllClick">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Path Data="M5 3 L19 12 L5 21 Z"
-                                  Width="13"
-                                  Height="13"
+                                  Width="12"
+                                  Height="12"
                                   Stretch="Uniform"
                                   Fill="{StaticResource GoldAccentBrush}"
-                                  Margin="0,0,8,0"
+                                  Margin="0,0,7,0"
                                   VerticalAlignment="Center"/>
-                            <TextBlock Text="Minden eszköz indítása" VerticalAlignment="Center"/>
-                            <Border Background="#1FFFFFFF" CornerRadius="9" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="LaunchAllLabelText" Text="Minden eszköz indítása" VerticalAlignment="Center"/>
+                            <Border Background="#1FFFFFFF" CornerRadius="9" Padding="6,1" Margin="7,0,0,0" VerticalAlignment="Center">
                                 <TextBlock x:Name="LaunchAllCountText" Text="0" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
                             </Border>
                         </StackPanel>
                     </Button>
 
+                    <Button x:Name="CompactModeButton"
+                            Style="{StaticResource GhostButtonStyle}"
+                            Margin="0,4,8,4"
+                            Padding="11,6"
+                            ToolTip="Kompakt négyzetrács nézet váltása (Ctrl+M)"
+                            Click="OnToggleCompactModeClick">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z"
+                                  Width="14"
+                                  Height="14"
+                                  Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8"
+                                  Margin="0,0,6,0"
+                                  VerticalAlignment="Center"/>
+                            <TextBlock Text="Kompakt" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="IconStyleButton"
+                            Style="{StaticResource GhostButtonStyle}"
+                            Margin="0,4,8,4"
+                            Padding="11,6"
+                            ToolTip="Globális ikon stílus váltása: Kártyánkénti / Eredeti app ikonok / Témázott app ikonok"
+                            Click="OnCycleIconStyleClick">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="M12 3 L10.1 8.8 L4.3 10.7 L3 12 L8.8 13.9 L10.7 19.7 L12 21 L13.9 15.2 L19.7 13.3 L21 12 L15.2 10.1 L13.3 4.3 Z"
+                                  Width="14"
+                                  Height="14"
+                                  Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8"
+                                  Margin="0,0,6,0"
+                                  VerticalAlignment="Center"/>
+                            <TextBlock x:Name="IconStyleText" Text="Ikonok: Kártya" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+
                     <Button Style="{StaticResource PrimaryButtonStyle}"
-                            Margin="0,0,10,0"
+                            Margin="0,4,8,4"
+                            Padding="12,6"
                             Click="OnNewCardClick">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Path Data="M12 5 V19 M5 12 H19"
-                                  Width="14"
-                                  Height="14"
+                                  Width="13"
+                                  Height="13"
                                   Stretch="Uniform"
                                   Stroke="#13110C"
                                   StrokeThickness="2.4"
                                   StrokeStartLineCap="Round"
                                   StrokeEndLineCap="Round"
-                                  Margin="0,0,7,0"
+                                  Margin="0,0,6,0"
                                   VerticalAlignment="Center"/>
                             <TextBlock Text="Új gomb" VerticalAlignment="Center"/>
                         </StackPanel>
@@ -157,24 +198,26 @@
 
                     <Button x:Name="ToggleNotesButton"
                             Style="{StaticResource GhostButtonStyle}"
+                            Margin="0,4,0,4"
+                            Padding="11,6"
                             Click="OnToggleNotesClick">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Path Data="M14 2 H6 A2 2 0 0 0 4 4 V20 A2 2 0 0 0 6 22 H18 A2 2 0 0 0 20 20 V8 Z M14 2 V8 H20 M16 13 H8 M16 17 H8"
-                                  Width="15"
-                                  Height="15"
+                                  Width="14"
+                                  Height="14"
                                   Stretch="Uniform"
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                   StrokeThickness="1.8"
-                                  Margin="0,0,7,0"
+                                  Margin="0,0,6,0"
                                   VerticalAlignment="Center"/>
-                            <TextBlock Text="Jegyzetek &amp; TODO" VerticalAlignment="Center"/>
-                            <Border Background="#1FFFFFFF" CornerRadius="9" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="ToggleNotesLabelText" Text="Jegyzetek &amp; TODO" VerticalAlignment="Center"/>
+                            <Border Background="#1FFFFFFF" CornerRadius="9" Padding="6,1" Margin="7,0,0,0" VerticalAlignment="Center">
                                 <TextBlock x:Name="TodoOpenCountText" Text="0" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
                             </Border>
                         </StackPanel>
                     </Button>
-                </StackPanel>
-            </Grid>
+                </WrapPanel>
+            </WrapPanel>
         </Border>
 
         <!-- Main Workspace -->
@@ -190,7 +233,7 @@
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
                           SizeChanged="OnMainViewportSizeChanged">
-                <StackPanel Margin="26,22,26,44" MaxWidth="1520">
+                <StackPanel x:Name="DashboardContentStack" Margin="26,22,26,44" MaxWidth="1560">
                     <StackPanel x:Name="SectionsHost"/>
 
                     <StackPanel x:Name="EmptySearchState" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,60,0,0">
@@ -361,6 +404,50 @@
                             </Grid>
                         </Border>
                     </Grid>
+                </Grid>
+            </Border>
+
+            <!-- External Drag-and-Drop Overlay -->
+            <Border x:Name="ExternalDropOverlay"
+                    Grid.Column="0"
+                    Grid.ColumnSpan="2"
+                    Visibility="Collapsed"
+                    IsHitTestVisible="False"
+                    Background="#D90B0D13"
+                    Margin="16"
+                    CornerRadius="16"
+                    Panel.ZIndex="90">
+                <Grid>
+                    <Rectangle Stroke="{StaticResource GoldAccentBrush}"
+                               StrokeThickness="2"
+                               StrokeDashArray="5 4"
+                               RadiusX="16"
+                               RadiusY="16"/>
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
+                        <Path Data="M12 3 V15 M7 10 L12 15 L17 10 M4 19 H20"
+                              Width="42"
+                              Height="42"
+                              Stretch="Uniform"
+                              Stroke="{StaticResource GoldBrightBrush}"
+                              StrokeThickness="2"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              StrokeLineJoin="Round"
+                              HorizontalAlignment="Center"
+                              Margin="0,0,0,14"/>
+                        <TextBlock Text="Engedd el ide mappák, .exe fájlok vagy linkek hozzáadásához"
+                                   FontFamily="{StaticResource DisplayFont}"
+                                   FontSize="17"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource GoldBrightBrush}"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"/>
+                        <TextBlock Text="Közvetlenül egy szekció fölé húzva rögtön abba a csoportba kerül"
+                                   FontSize="12.5"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,6,0,0"/>
+                    </StackPanel>
                 </Grid>
             </Border>
         </Grid>

@@ -92,7 +92,7 @@
                             <ColumnDefinition Width="8"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="PathTextBox" Style="{StaticResource DarkTextBoxStyle}" FontFamily="{StaticResource MonoFont}" FontSize="12.5"/>
+                        <TextBox x:Name="PathTextBox" Style="{StaticResource DarkTextBoxStyle}" FontFamily="{StaticResource MonoFont}" FontSize="12.5" TextChanged="OnIconSourceTextChanged"/>
                         <Button Grid.Column="2" Content="Tallózás..." Style="{StaticResource SecondaryButtonStyle}" Click="OnBrowseSingleClick"/>
                     </Grid>
                 </StackPanel>
@@ -130,7 +130,7 @@
                                     <ColumnDefinition Width="6"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBox x:Name="LeftPathTextBox" Style="{StaticResource DarkTextBoxStyle}" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
+                                <TextBox x:Name="LeftPathTextBox" Style="{StaticResource DarkTextBoxStyle}" FontFamily="{StaticResource MonoFont}" FontSize="12" TextChanged="OnIconSourceTextChanged"/>
                                 <Button Grid.Column="2" Content="Tallózás..." Style="{StaticResource SecondaryButtonStyle}" Padding="9,5" Click="OnBrowseLeftClick"/>
                             </Grid>
                         </StackPanel>
@@ -155,8 +155,88 @@
                     </Border>
                 </Grid>
 
-                <!-- Icon Picker -->
-                <TextBlock Text="Ikon választása" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,6"/>
+                <!-- Icon Style & Live Preview -->
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" HorizontalAlignment="Center">
+                        <TextBlock Text="Előnézet" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,5"/>
+                        <Border x:Name="IconPreviewBorder"
+                                Width="52"
+                                Height="52"
+                                CornerRadius="12"
+                                Background="{StaticResource BgInputBrush}"
+                                BorderBrush="{StaticResource BorderStrongBrush}"
+                                BorderThickness="1">
+                            <Grid>
+                                <Image x:Name="IconPreviewImage"
+                                       Width="34"
+                                       Height="34"
+                                       Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                       Visibility="Collapsed"/>
+                                <Path x:Name="IconPreviewVector"
+                                      Width="24"
+                                      Height="24"
+                                      Stretch="Uniform"
+                                      StrokeThickness="1.8"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Ikon stílusa" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,5"/>
+                        <UniformGrid Columns="3" Margin="0,0,0,8">
+                            <Button x:Name="IconModeVectorBtn" Tag="vector" Click="OnIconModeButtonClick" Margin="0,0,5,0" Padding="8,7" Cursor="Hand">
+                                <StackPanel>
+                                    <TextBlock Text="Vektoros" FontWeight="Bold" FontSize="12.5"/>
+                                    <TextBlock Text="Beépített ikon" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="IconModeOriginalBtn" Tag="app_original" Click="OnIconModeButtonClick" Margin="2,0" Padding="8,7" Cursor="Hand">
+                                <StackPanel>
+                                    <TextBlock Text="Eredeti app" FontWeight="Bold" FontSize="12.5"/>
+                                    <TextBlock Text="Valódi programikon" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="IconModeThemedBtn" Tag="app_themed" Click="OnIconModeButtonClick" Margin="5,0,0,0" Padding="8,7" Cursor="Hand">
+                                <StackPanel>
+                                    <TextBlock Text="Témázott app" FontWeight="Bold" FontSize="12.5"/>
+                                    <TextBlock Text="Átszínezett verzió" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}"/>
+                                </StackPanel>
+                            </Button>
+                        </UniformGrid>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Optional Custom Icon File -->
+                <StackPanel Margin="0,0,0,12">
+                    <TextBlock Text="Egyéni ikon fájl (opcionális: .exe / .ico / .png)" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,5"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="CustomIconPathTextBox" Style="{StaticResource DarkTextBoxStyle}" FontFamily="{StaticResource MonoFont}" FontSize="12" TextChanged="OnIconSourceTextChanged"/>
+                        <Button Grid.Column="2" Content="Tallózás..." Style="{StaticResource SecondaryButtonStyle}" Padding="10,5" Click="OnBrowseCustomIconClick"/>
+                        <Button Grid.Column="4" Content="×" Style="{StaticResource GhostButtonStyle}" Width="34" Padding="0" ToolTip="Egyéni ikon törlése" Click="OnClearCustomIconClick"/>
+                    </Grid>
+                </StackPanel>
+
+                <!-- Vector Icon Picker -->
+                <TextBlock x:Name="VectorPickerHeading" Text="Ikon választása" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,6"/>
                 <WrapPanel x:Name="IconPickerPanel" Margin="0,0,0,14"/>
 
                 <!-- Accent Color & LaunchAll Checkbox -->

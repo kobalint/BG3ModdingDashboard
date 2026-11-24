@@ -57,9 +57,12 @@ internal static class Program
             TestLauncherServiceWithMocks(tempDir.FullName);
             TestTodosNotesSettingsAndSections(tempDir.FullName);
             TestIconLibraryGeometries();
-            TestWpfXamlInstantiation();
+            TestShellDropHelper(tempDir.FullName);
+            TestAppIconExtractionAndTheming(tempDir.FullName);
+            TestCompactModeAndIconSettingsPersistence(tempDir.FullName);
+            TestWpfXamlInstantiation(tempDir.FullName);
 
-            Console.WriteLine("ALL 6 TEST SUITES PASSED.");
+            Console.WriteLine("ALL 9 TEST SUITES PASSED.");
             return 0;
         }
         finally
@@ -270,7 +273,104 @@ internal static class Program
         Console.WriteLine("PASS: TestIconLibraryGeometries");
     }
 
-    private static void TestWpfXamlInstantiation()
+    private static void TestShellDropHelper(string root)
+    {
+        var dropDir = Path.Combine(root, "DroppedFolder");
+        Directory.CreateDirectory(dropDir);
+        var folderCard = ShellDropHelper.CreateCardFromDroppedPath(dropDir, null, IconModes.AppOriginal);
+        Assert(folderCard is not null && folderCard.Type == CardTypes.Folder && folderCard.Title == "DroppedFolder", "Dropped folder card mismatch");
+        Assert(folderCard!.SectionId == "mod_projects", "Default dropped folder section mismatch");
+
+        var fakeExe = Path.Combine(root, "CoolModTool.exe");
+        File.WriteAllText(fakeExe, "stub");
+        var exeCard = ShellDropHelper.CreateCardFromDroppedPath(fakeExe, null, IconModes.AppThemed);
+        Assert(exeCard is not null && exeCard.Type == CardTypes.App && exeCard.Title == "CoolModTool", "Dropped exe card mismatch");
+        Assert(exeCard!.SectionId == "game_tools" && exeCard.IconMode == IconModes.AppThemed, "Dropped exe section/iconMode mismatch");
+
+        var urlFile = Path.Combine(root, "NexusMods.url");
+        File.WriteAllText(urlFile, "[InternetShortcut]\r\nURL=https://www.nexusmods.com/baldursgate3\r\n");
+        var urlCard = ShellDropHelper.CreateCardFromDroppedPath(urlFile, "custom", IconModes.AppOriginal);
+        Assert(urlCard is not null && urlCard.Type == CardTypes.Link && urlCard.Url == "https://www.nexusmods.com/baldursgate3", "Dropped .url mismatch");
+
+        var genericFile = Path.Combine(root, "ReadmeNotes.txt");
+        File.WriteAllText(genericFile, "notes");
+        var fileCard = ShellDropHelper.CreateCardFromDroppedPath(genericFile, null, IconModes.AppOriginal);
+        Assert(fileCard is not null && fileCard.Type == CardTypes.App && fileCard.SectionId == "custom", "Dropped generic file mismatch");
+
+        var textLink = ShellDropHelper.TryCreateCardFromDroppedText("https://bg3.wiki/wiki/Modding", null);
+        Assert(textLink is not null && textLink.Type == CardTypes.Link && textLink.Title == "bg3.wiki", "Dropped URL text mismatch");
+        Assert(ShellDropHelper.TryCreateCardFromDroppedText("not a url", null) is null, "Invalid dropped text should return null");
+
+        Console.WriteLine("PASS: TestShellDropHelper");
+    }
+
+    private static void TestAppIconExtractionAndTheming(string root)
+    {
+        var missing = AppIconService.ResolveIconForPreview(Path.Combine(root, "no_such_app.exe"), IconModes.AppOriginal, "#d4a853");
+        Assert(missing is null, "Missing file should return null icon");
+
+        var icoPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Assets", "app.ico"));
+        if (!File.Exists(icoPath))
+        {
+            // Fallback to Windows notepad.exe if running from another directory.
+            icoPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "notepad.exe");
+        }
+
+        var orig = AppIconService.ResolveIconForPreview(icoPath, IconModes.AppOriginal, "#d4a853");
+        Assert(orig is not null && orig.PixelWidth > 0 && orig.PixelHeight > 0, $"Original icon extraction failed for {icoPath}");
+
+        var themed = AppIconService.ResolveIconForPreview(icoPath, IconModes.AppThemed, "#4b90f5");
+        Assert(themed is not null && themed.PixelWidth == orig!.PixelWidth && themed.PixelHeight == orig.PixelHeight, "Themed icon dimensions mismatch");
+
+        var notepadPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "notepad.exe");
+        if (File.Exists(notepadPath))
+        {
+            var npBmp = AppIconService.ResolveIconForPreview(notepadPath, IconModes.AppThemed, "#e05263");
+            Assert(npBmp is not null && npBmp.PixelWidth > 0, "notepad.exe themed icon extraction failed");
+        }
+
+        Console.WriteLine("PASS: TestAppIconExtractionAndTheming");
+    }
+
+    private static void TestCompactModeAndIconSettingsPersistence(string root)
+    {
+        var cfgPath = Path.Combine(root, "legacy_and_new.json");
+        // Write a minimal legacy config without compactMode / appIconStyle / iconMode fields
+        File.WriteAllText(cfgPath, """
+        {
+          "version": 1,
+          "settings": { "notesPanelOpen": true },
+          "sections": [ { "id": "game_tools", "title": "Játék & Eszközök", "icon": "swords", "collapsed": false } ],
+          "cards": [
+            { "id": "c1", "sectionId": "game_tools", "type": "app", "title": "Legacy App", "path": "C:\\Tools\\a.exe" }
+          ],
+          "todos": [],
+          "notes": ""
+        }
+        """, Encoding.UTF8);
+
+        var store = new ConfigService(cfgPath);
+        var loaded = store.Load();
+        Assert(!loaded.Settings.CompactMode, "Legacy CompactMode should default to false");
+        Assert(loaded.Settings.AppIconStyle == GlobalIconStyles.PerCard, "Legacy AppIconStyle should default to per_card");
+        Assert(loaded.Cards[0].IconMode == IconModes.Vector, "Legacy Card IconMode should default to vector");
+
+        store.UpdateCompactMode(loaded, true);
+        store.UpdateAppIconStyle(loaded, GlobalIconStyles.Themed);
+        store.UpdateCardIconMode(loaded, "c1", IconModes.AppOriginal);
+        loaded.Cards[0].CustomIconPath = @"C:\Tools\icon.png";
+        store.Save(loaded);
+
+        var reloaded = store.Load();
+        Assert(reloaded.Settings.CompactMode, "CompactMode should persist as true");
+        Assert(reloaded.Settings.AppIconStyle == GlobalIconStyles.Themed, "AppIconStyle should persist as themed");
+        Assert(reloaded.Cards[0].IconMode == IconModes.AppOriginal, "Card IconMode should persist as app_original");
+        Assert(reloaded.Cards[0].CustomIconPath == @"C:\Tools\icon.png", "CustomIconPath should persist");
+
+        Console.WriteLine("PASS: TestCompactModeAndIconSettingsPersistence");
+    }
+
+    private static void TestWpfXamlInstantiation(string root)
     {
         var baseCfgPath = Path.Combine(AppContext.BaseDirectory, "dashboard_config.json");
         var cfgExisted = File.Exists(baseCfgPath);
@@ -286,14 +386,30 @@ internal static class Program
                     UriKind.Absolute),
             });
 
+            // Normal mode instantiation
+            var store = new ConfigService(baseCfgPath);
+            var cfg = store.Load();
+            cfg.Settings.CompactMode = false;
+            cfg.Settings.AppIconStyle = GlobalIconStyles.PerCard;
+            store.Save(cfg);
+
             var mainWindow = new MainWindow();
             mainWindow.Close();
+
+            // Compact + Themed mode instantiation
+            cfg.Settings.CompactMode = true;
+            cfg.Settings.AppIconStyle = GlobalIconStyles.Themed;
+            store.Save(cfg);
+
+            var compactWindow = new MainWindow();
+            compactWindow.Close();
 
             var seed = ConfigService.CreateDefaultConfig();
             var newDialog = new CardEditorDialog(seed.Sections);
             newDialog.Close();
 
             var bg3Split = seed.Cards.First(c => c.Type == CardTypes.SplitApp);
+            bg3Split.IconMode = IconModes.AppThemed;
             var editDialog = new CardEditorDialog(seed.Sections, bg3Split);
             editDialog.Close();
 

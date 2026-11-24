@@ -23,6 +23,34 @@ public static class CardTypes
     };
 }
 
+public static class IconModes
+{
+    public const string Vector = "vector";
+    public const string AppOriginal = "app_original";
+    public const string AppThemed = "app_themed";
+
+    public static string Normalize(string? mode) => mode?.Trim().ToLowerInvariant() switch
+    {
+        AppOriginal => AppOriginal,
+        AppThemed => AppThemed,
+        _ => Vector,
+    };
+}
+
+public static class GlobalIconStyles
+{
+    public const string PerCard = "per_card";
+    public const string Original = "original";
+    public const string Themed = "themed";
+
+    public static string Normalize(string? style) => style?.Trim().ToLowerInvariant() switch
+    {
+        Original => Original,
+        Themed => Themed,
+        _ => PerCard,
+    };
+}
+
 public sealed class DashboardConfig
 {
     [JsonPropertyName("version")]
@@ -48,6 +76,12 @@ public sealed class AppSettings
 {
     [JsonPropertyName("notesPanelOpen")]
     public bool NotesPanelOpen { get; set; } = true;
+
+    [JsonPropertyName("compactMode")]
+    public bool CompactMode { get; set; }
+
+    [JsonPropertyName("appIconStyle")]
+    public string AppIconStyle { get; set; } = GlobalIconStyles.PerCard;
 }
 
 public sealed class SectionConfig
@@ -104,6 +138,12 @@ public sealed class CardConfig
     [JsonPropertyName("icon")]
     public string Icon { get; set; } = "app";
 
+    [JsonPropertyName("iconMode")]
+    public string IconMode { get; set; } = IconModes.Vector;
+
+    [JsonPropertyName("customIconPath")]
+    public string? CustomIconPath { get; set; }
+
     [JsonPropertyName("accentColor")]
     public string AccentColor { get; set; } = "#d4a853";
 
@@ -133,6 +173,8 @@ public sealed class CardConfig
         Title = Title,
         Subtitle = Subtitle,
         Icon = Icon,
+        IconMode = IconMode,
+        CustomIconPath = CustomIconPath,
         AccentColor = AccentColor,
         IncludeInLaunchAll = IncludeInLaunchAll,
         Path = Path,
@@ -229,6 +271,9 @@ public static class InputValidator
 
         card.Subtitle = (card.Subtitle ?? string.Empty).Trim();
         card.Icon = string.IsNullOrWhiteSpace(card.Icon) ? "app" : card.Icon.Trim();
+        card.IconMode = IconModes.Normalize(card.IconMode);
+        var sanitizedIconPath = SanitizePath(card.CustomIconPath);
+        card.CustomIconPath = string.IsNullOrEmpty(sanitizedIconPath) ? null : sanitizedIconPath;
         card.AccentColor = NormalizeAccentColor(card.AccentColor);
 
         switch (card.Type)

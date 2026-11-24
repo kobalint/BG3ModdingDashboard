@@ -16,6 +16,9 @@ namespace BG3ModdingDashboard.Views;
 public partial class MainWindow : Window
 {
     private const double CardGap = 16;
+    private const double CompactGap = 10;
+    private const double CompactTileWidth = 102;
+    private const double CompactTileHeight = 104;
 
     private readonly ConfigService _configService = new();
     private readonly LauncherService _launcherService = new();
@@ -55,6 +58,8 @@ public partial class MainWindow : Window
     {
         _config = _configService.Load();
         ApplyNotesDrawerVisibility();
+        ApplyCompactModeState();
+        ApplyIconStyleButtonState();
         UpdateTopbarCounts();
         RenderSections();
         RenderTodos();
@@ -76,8 +81,51 @@ public partial class MainWindow : Window
         ToggleNotesButton.Background = isOpen
             ? (Brush)FindResource("GoldSoftBrush")
             : new SolidColorBrush(Color.FromArgb(13, 255, 255, 255));
+        ToggleNotesButton.Foreground = isOpen
+            ? (Brush)FindResource("GoldBrightBrush")
+            : (Brush)FindResource("TextSecondaryBrush");
 
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(RenderSections));
+    }
+
+    private void ApplyCompactModeState()
+    {
+        var isCompact = _config.Settings.CompactMode;
+        CompactModeButton.BorderBrush = isCompact
+            ? (Brush)FindResource("GoldAccentBrush")
+            : (Brush)FindResource("BorderSubtleBrush");
+        CompactModeButton.Background = isCompact
+            ? (Brush)FindResource("GoldSoftBrush")
+            : new SolidColorBrush(Color.FromArgb(13, 255, 255, 255));
+        CompactModeButton.Foreground = isCompact
+            ? (Brush)FindResource("GoldBrightBrush")
+            : (Brush)FindResource("TextSecondaryBrush");
+
+        DashboardContentStack.Margin = isCompact
+            ? new Thickness(14, 14, 14, 28)
+            : new Thickness(26, 22, 26, 44);
+    }
+
+    private void ApplyIconStyleButtonState()
+    {
+        var style = GlobalIconStyles.Normalize(_config.Settings.AppIconStyle);
+        IconStyleText.Text = style switch
+        {
+            GlobalIconStyles.Original => "Ikonok: Eredeti",
+            GlobalIconStyles.Themed => "Ikonok: Témázott",
+            _ => "Ikonok: Kártya",
+        };
+
+        var isOverridden = style != GlobalIconStyles.PerCard;
+        IconStyleButton.BorderBrush = isOverridden
+            ? (Brush)FindResource("GoldAccentBrush")
+            : (Brush)FindResource("BorderSubtleBrush");
+        IconStyleButton.Background = isOverridden
+            ? (Brush)FindResource("GoldSoftBrush")
+            : new SolidColorBrush(Color.FromArgb(13, 255, 255, 255));
+        IconStyleButton.Foreground = isOverridden
+            ? (Brush)FindResource("GoldBrightBrush")
+            : (Brush)FindResource("TextSecondaryBrush");
     }
 
     private void UpdateTopbarCounts()
@@ -90,18 +138,31 @@ public partial class MainWindow : Window
         TodoOpenCountText.Text = openTodoCount.ToString();
     }
 
+    private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var w = e.NewSize.Width;
+        var narrow = w < 900;
+        var veryNarrow = w < 620;
+
+        BrandSubtitle.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        SearchBoxContainer.Width = veryNarrow ? Math.Max(150, w - 56) : narrow ? 210 : 280;
+        LaunchAllLabelText.Text = narrow ? "Indítás" : "Minden eszköz indítása";
+        ToggleNotesLabelText.Text = narrow ? "TODO" : "Jegyzetek & TODO";
+        NotesDrawer.Width = w < 860 ? 290 : 370;
+    }
+
     private (int Columns, double CardWidth) ComputeGridMetrics()
     {
         var viewport = MainScrollViewer.ViewportWidth;
         if (double.IsNaN(viewport) || viewport <= 0)
         {
-            viewport = Math.Max(600, ActualWidth - (_config.Settings.NotesPanelOpen ? 370 : 0));
+            viewport = Math.Max(360, ActualWidth - (_config.Settings.NotesPanelOpen ? NotesDrawer.Width : 0));
         }
 
-        var available = Math.Max(300, viewport - 54);
+        var available = Math.Max(240, viewport - 54);
         var columns = Math.Max(1, (int)Math.Floor((available + CardGap) / (280 + CardGap)));
         var cardWidth = Math.Floor((available - (columns - 1) * CardGap) / columns);
-        return (columns, Math.Max(260, cardWidth));
+        return (columns, Math.Max(220, cardWidth));
     }
 
     private void OnMainViewportSizeChanged(object sender, SizeChangedEventArgs e)
@@ -137,8 +198,17 @@ public partial class MainWindow : Window
     {
         SectionsHost.Children.Clear();
         var query = _searchQuery.Trim();
+        var isCompact = _config.Settings.CompactMode;
+        var gap = isCompact ? CompactGap : CardGap;
         var (columns, cardWidth) = ComputeGridMetrics();
         var splitWidth = columns >= 2 ? cardWidth * 2 + CardGap : cardWidth;
+
+        var viewportWidth = MainScrollViewer.ViewportWidth;
+        if (double.IsNaN(viewportWidth) || viewportWidth <= 0)
+        {
+            viewportWidth = Math.Max(320, ActualWidth - (_config.Settings.NotesPanelOpen ? NotesDrawer.Width : 0));
+        }
+        var compactAvail = Math.Max(220, viewportWidth - 30);
 
         var totalVisible = 0;
 
@@ -157,15 +227,15 @@ public partial class MainWindow : Window
             totalVisible += visibleCards.Count;
             var isCollapsed = string.IsNullOrEmpty(query) && section.Collapsed;
 
-            var sectionContainer = new StackPanel { Margin = new Thickness(0, 0, 0, 24) };
+            var sectionContainer = new StackPanel { Margin = new Thickness(0, 0, 0, isCompact ? 14 : 24) };
 
             // Section Header
             var headerBorder = new Border
             {
                 BorderBrush = (Brush)FindResource("BorderSubtleBrush"),
                 BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(0, 0, 0, 8),
-                Margin = new Thickness(0, 0, 0, 14),
+                Padding = new Thickness(0, 0, 0, isCompact ? 5 : 8),
+                Margin = new Thickness(0, 0, 0, isCompact ? 10 : 14),
             };
             var headerGrid = new Grid();
 
@@ -173,7 +243,7 @@ public partial class MainWindow : Window
             {
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(4, 3, 8, 3),
+                Padding = new Thickness(4, 2, 8, 2),
                 Cursor = Cursors.Hand,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Template = CreateFlatButtonTemplate(),
@@ -182,30 +252,30 @@ public partial class MainWindow : Window
             toggleContent.Children.Add(new Path
             {
                 Data = Geometry.Parse(isCollapsed ? "M9 6 L15 12 L9 18" : "M6 9 L12 15 L18 9"),
-                Width = 12,
-                Height = 12,
+                Width = isCompact ? 10 : 12,
+                Height = isCompact ? 10 : 12,
                 Stretch = Stretch.Uniform,
                 Stroke = (Brush)FindResource("TextMutedBrush"),
                 StrokeThickness = 2,
-                Margin = new Thickness(0, 0, 10, 0),
+                Margin = new Thickness(0, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center,
             });
             toggleContent.Children.Add(new Path
             {
                 Data = IconLibrary.GetGeometry(section.Icon),
-                Width = 17,
-                Height = 17,
+                Width = isCompact ? 14 : 17,
+                Height = isCompact ? 14 : 17,
                 Stretch = Stretch.Uniform,
                 Stroke = (Brush)FindResource("GoldAccentBrush"),
                 StrokeThickness = 1.8,
-                Margin = new Thickness(0, 0, 9, 0),
+                Margin = new Thickness(0, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center,
             });
             toggleContent.Children.Add(new TextBlock
             {
                 Text = section.Title,
                 FontFamily = (FontFamily)FindResource("DisplayFont"),
-                FontSize = 16,
+                FontSize = isCompact ? 14 : 16,
                 FontWeight = FontWeights.Bold,
                 Foreground = (Brush)FindResource("TextPrimaryBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -214,13 +284,13 @@ public partial class MainWindow : Window
             {
                 Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255)),
                 CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8, 2, 8, 2),
-                Margin = new Thickness(10, 0, 0, 0),
+                Padding = new Thickness(7, 1, 7, 1),
+                Margin = new Thickness(8, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
                     Text = visibleCards.Count.ToString(),
-                    FontSize = 11.5,
+                    FontSize = 11,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = (Brush)FindResource("TextSecondaryBrush"),
                 },
@@ -232,10 +302,10 @@ public partial class MainWindow : Window
             {
                 Content = "+ Új ide",
                 Style = (Style)FindResource("GhostButtonStyle"),
-                MinHeight = 28,
-                Height = 28,
-                Padding = new Thickness(10, 3, 10, 3),
-                FontSize = 12,
+                MinHeight = isCompact ? 24 : 28,
+                Height = isCompact ? 24 : 28,
+                Padding = new Thickness(9, 2, 9, 2),
+                FontSize = isCompact ? 11.5 : 12,
                 HorizontalAlignment = HorizontalAlignment.Right,
             };
             addToSectionBtn.Click += (_, _) => OpenAddCardDialog(section.Id);
@@ -247,29 +317,38 @@ public partial class MainWindow : Window
 
             if (!isCollapsed)
             {
+                var dropFrame = new Border
+                {
+                    CornerRadius = new CornerRadius(12),
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = Brushes.Transparent,
+                    Background = Brushes.Transparent,
+                };
+
                 var wrap = new WrapPanel
                 {
                     AllowDrop = true,
                     Background = Brushes.Transparent,
-                    Margin = new Thickness(0, 0, -CardGap, 0),
+                    Margin = new Thickness(0, 0, -gap, 0),
                 };
-                BindSectionDropEvents(wrap, section.Id);
+                BindSectionDropEvents(wrap, dropFrame, section.Id);
 
                 if (visibleCards.Count == 0)
                 {
                     wrap.Children.Add(new Border
                     {
-                        Width = Math.Max(300, columns * cardWidth + (columns - 1) * CardGap),
-                        Padding = new Thickness(18),
+                        Width = isCompact ? compactAvail : Math.Max(240, columns * cardWidth + (columns - 1) * CardGap),
+                        Padding = new Thickness(isCompact ? 12 : 18),
                         CornerRadius = new CornerRadius(12),
                         BorderBrush = (Brush)FindResource("BorderSubtleBrush"),
                         BorderThickness = new Thickness(1),
                         Background = new SolidColorBrush(Color.FromArgb(10, 255, 255, 255)),
                         Child = new TextBlock
                         {
-                            Text = "Még nincs gomb ebben a szekcióban — kattints a „+ Új ide” gombra vagy húzz ide egy kártyát.",
+                            Text = "Még nincs gomb ebben a szekcióban — kattints a „+ Új ide” gombra vagy húzz ide fájlokat / mappákat.",
                             Foreground = (Brush)FindResource("TextMutedBrush"),
-                            FontSize = 13,
+                            FontSize = 12.5,
+                            TextWrapping = TextWrapping.Wrap,
                             HorizontalAlignment = HorizontalAlignment.Center,
                         },
                     });
@@ -278,12 +357,23 @@ public partial class MainWindow : Window
                 {
                     foreach (var card in visibleCards)
                     {
-                        var width = card.Type == CardTypes.SplitApp ? splitWidth : cardWidth;
-                        wrap.Children.Add(BuildCardElement(card, width));
+                        if (isCompact)
+                        {
+                            var compactSplitW = Math.Min(CompactTileWidth * 2 + CompactGap, compactAvail);
+                            wrap.Children.Add(BuildCompactTileElement(
+                                card,
+                                card.Type == CardTypes.SplitApp ? compactSplitW : CompactTileWidth));
+                        }
+                        else
+                        {
+                            var width = card.Type == CardTypes.SplitApp ? splitWidth : cardWidth;
+                            wrap.Children.Add(BuildCardElement(card, width));
+                        }
                     }
                 }
 
-                sectionContainer.Children.Add(wrap);
+                dropFrame.Child = wrap;
+                sectionContainer.Children.Add(dropFrame);
             }
 
             SectionsHost.Children.Add(sectionContainer);
@@ -369,32 +459,8 @@ public partial class MainWindow : Window
         Grid.SetColumn(contentGrid, 1);
 
         // Top-right 3-dots Menu Button
-        var menuBtn = new Button
-        {
-            Style = (Style)FindResource("IconSquareButtonStyle"),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            ToolTip = "Gomb műveletek",
-            Tag = "MenuButton",
-            Content = new TextBlock
-            {
-                Text = "⋮",
-                FontSize = 15,
-                FontWeight = FontWeights.Bold,
-                Margin = new Thickness(0, -1, 0, 0),
-            },
-        };
-        Panel.SetZIndex(menuBtn, 5);
-        menuBtn.Click += (s, ev) =>
-        {
-            ev.Handled = true;
-            var menu = BuildCardContextMenu(card);
-            menu.PlacementTarget = menuBtn;
-            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-            menu.IsOpen = true;
-        };
+        var menuBtn = CreateCardMenuButton(card);
         contentGrid.Children.Add(menuBtn);
-
         cardBorder.ContextMenu = BuildCardContextMenu(card);
 
         if (isSplit)
@@ -409,7 +475,7 @@ public partial class MainWindow : Window
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            headerGrid.Children.Add(CreateIconBadge(card.Icon, accentBrush, accentSoftBrush, 44));
+            headerGrid.Children.Add(CreateCardIconVisual(card, accentBrush, accentSoftBrush, 44));
 
             var textStack = new StackPanel
             {
@@ -452,11 +518,11 @@ public partial class MainWindow : Window
             halvesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
             halvesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            var leftHalf = BuildSplitHalfButton(card, card.Left, "left", accentBrush, accentSoftBrush);
+            var leftHalf = BuildSplitHalfButton(card, card.Left, "left", accentBrush, accentSoftBrush, compact: false);
             Grid.SetColumn(leftHalf, 0);
             halvesGrid.Children.Add(leftHalf);
 
-            var rightHalf = BuildSplitHalfButton(card, card.Right, "right", accentBrush, accentSoftBrush);
+            var rightHalf = BuildSplitHalfButton(card, card.Right, "right", accentBrush, accentSoftBrush, compact: false);
             Grid.SetColumn(rightHalf, 2);
             halvesGrid.Children.Add(rightHalf);
 
@@ -471,10 +537,10 @@ public partial class MainWindow : Window
             mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            mainRow.Children.Add(CreateIconBadge(card.Icon, accentBrush, accentSoftBrush, 48));
+            mainRow.Children.Add(CreateCardIconVisual(card, accentBrush, accentSoftBrush, 48));
 
             var targetText = card.Type == CardTypes.Link ? (card.Url ?? string.Empty) : (card.Path ?? string.Empty);
-            cardBorder.ToolTip = string.IsNullOrEmpty(targetText) ? card.Title : $"{card.Title}\n{targetText}";
+            cardBorder.ToolTip = BuildCardTooltip(card, targetText);
 
             var textStack = new StackPanel
             {
@@ -585,13 +651,276 @@ public partial class MainWindow : Window
         return cardBorder;
     }
 
-    private Border CreateIconBadge(string iconId, Brush accentBrush, Brush accentSoftBrush, double size)
+    private Border BuildCompactTileElement(CardConfig card, double width)
+    {
+        var accentColor = ParseAccentColor(card.AccentColor);
+        var accentBrush = new SolidColorBrush(accentColor);
+        var accentSoftBrush = new SolidColorBrush(Color.FromArgb(38, accentColor.R, accentColor.G, accentColor.B));
+        var surfaceBrush = (Brush)FindResource("BgSurfaceBrush");
+        var hoverBrush = (Brush)FindResource("BgSurfaceHoverBrush");
+        var subtleBorder = (Brush)FindResource("BorderSubtleBrush");
+
+        var isSplit = card.Type == CardTypes.SplitApp;
+
+        var tileBorder = new Border
+        {
+            Width = width,
+            Height = CompactTileHeight,
+            Margin = new Thickness(0, 0, CompactGap, CompactGap),
+            Background = surfaceBrush,
+            BorderBrush = subtleBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(13),
+            ClipToBounds = true,
+            AllowDrop = true,
+            Cursor = isSplit ? Cursors.Arrow : Cursors.Hand,
+            Tag = card.Id,
+        };
+
+        var menuBtn = CreateCardMenuButton(card);
+        menuBtn.Width = 22;
+        menuBtn.Height = 22;
+        menuBtn.Opacity = 0;
+
+        tileBorder.MouseEnter += (_, _) =>
+        {
+            tileBorder.Background = hoverBrush;
+            tileBorder.BorderBrush = accentBrush;
+            menuBtn.Opacity = 1;
+        };
+        tileBorder.MouseLeave += (_, _) =>
+        {
+            tileBorder.Background = surfaceBrush;
+            tileBorder.BorderBrush = subtleBorder;
+            menuBtn.Opacity = 0;
+        };
+
+        tileBorder.ContextMenu = BuildCardContextMenu(card);
+
+        var rootGrid = new Grid();
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(3) });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        // Top 3px accent strip
+        rootGrid.Children.Add(new Border
+        {
+            Background = accentBrush,
+            CornerRadius = new CornerRadius(13, 13, 0, 0),
+        });
+
+        var innerGrid = new Grid { Margin = new Thickness(6, 5, 6, 6) };
+        Grid.SetRow(innerGrid, 1);
+
+        menuBtn.Margin = new Thickness(0, -1, -1, 0);
+        innerGrid.Children.Add(menuBtn);
+
+        if (isSplit)
+        {
+            innerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            innerGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            innerGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            var headStack = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, 0, 22, 0),
+            };
+            headStack.Children.Add(CreateCardIconVisual(card, accentBrush, accentSoftBrush, 24));
+            headStack.Children.Add(new TextBlock
+            {
+                Text = card.Title,
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                Foreground = (Brush)FindResource("TextPrimaryBrush"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(7, 0, 0, 0),
+            });
+            innerGrid.Children.Add(headStack);
+
+            var halvesGrid = new Grid();
+            Grid.SetRow(halvesGrid, 2);
+            halvesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            halvesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            halvesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var leftBtn = BuildSplitHalfButton(card, card.Left, "left", accentBrush, accentSoftBrush, compact: true);
+            Grid.SetColumn(leftBtn, 0);
+            halvesGrid.Children.Add(leftBtn);
+
+            var rightBtn = BuildSplitHalfButton(card, card.Right, "right", accentBrush, accentSoftBrush, compact: true);
+            Grid.SetColumn(rightBtn, 2);
+            halvesGrid.Children.Add(rightBtn);
+
+            innerGrid.Children.Add(halvesGrid);
+            tileBorder.ToolTip = $"{card.Title}\nBal: {card.Left?.Path}\nJobb: {card.Right?.Path}";
+        }
+        else
+        {
+            var targetText = card.Type == CardTypes.Link ? (card.Url ?? string.Empty) : (card.Path ?? string.Empty);
+            tileBorder.ToolTip = BuildCardTooltip(card, targetText);
+
+            // Corner indicator dot (missing path or startup tool)
+            if (card.Type is CardTypes.App or CardTypes.Folder)
+            {
+                var exists = LauncherService.CheckLocalPathExists(card.Path, expectDir: card.Type == CardTypes.Folder);
+                if (exists == false)
+                {
+                    innerGrid.Children.Add(new Ellipse
+                    {
+                        Width = 7,
+                        Height = 7,
+                        Fill = (Brush)FindResource("WarningBrush"),
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(2, 2, 0, 0),
+                        ToolTip = "Útvonal beállítandó",
+                    });
+                }
+                else if (card.IncludeInLaunchAll)
+                {
+                    innerGrid.Children.Add(new Ellipse
+                    {
+                        Width = 6,
+                        Height = 6,
+                        Fill = (Brush)FindResource("SuccessBrush"),
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(2, 2, 0, 0),
+                        ToolTip = "Alap eszköz (Minden indítása)",
+                    });
+                }
+            }
+
+            var centerStack = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var iconVisual = CreateCardIconVisual(card, accentBrush, accentSoftBrush, 44);
+            iconVisual.HorizontalAlignment = HorizontalAlignment.Center;
+            centerStack.Children.Add(iconVisual);
+
+            centerStack.Children.Add(new TextBlock
+            {
+                Text = card.Title,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = (Brush)FindResource("TextPrimaryBrush"),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxHeight = 32,
+                Width = width - 14,
+                Margin = new Thickness(0, 6, 0, 0),
+            });
+
+            innerGrid.Children.Add(centerStack);
+
+            tileBorder.MouseLeftButtonUp += (_, ev) =>
+            {
+                if (IsInsideButton(ev.OriginalSource as DependencyObject)) return;
+                LaunchCardWithToast(card, null);
+            };
+        }
+
+        rootGrid.Children.Add(innerGrid);
+        tileBorder.Child = rootGrid;
+
+        BindCardDragEvents(tileBorder, card);
+        return tileBorder;
+    }
+
+    private Button CreateCardMenuButton(CardConfig card)
+    {
+        var menuBtn = new Button
+        {
+            Style = (Style)FindResource("IconSquareButtonStyle"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            ToolTip = "Gomb műveletek",
+            Tag = "MenuButton",
+            Content = new TextBlock
+            {
+                Text = "⋮",
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, -1, 0, 0),
+            },
+        };
+        Panel.SetZIndex(menuBtn, 5);
+        menuBtn.Click += (_, ev) =>
+        {
+            ev.Handled = true;
+            var menu = BuildCardContextMenu(card);
+            menu.PlacementTarget = menuBtn;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        };
+        return menuBtn;
+    }
+
+    private static string BuildCardTooltip(CardConfig card, string targetText)
+    {
+        var lines = new List<string> { card.Title };
+        if (!string.IsNullOrWhiteSpace(card.Subtitle))
+        {
+            lines.Add(card.Subtitle);
+        }
+        if (!string.IsNullOrWhiteSpace(targetText))
+        {
+            lines.Add(targetText);
+        }
+        lines.Add($"[{CardTypes.GetDisplayLabel(card.Type)}]");
+        return string.Join("\n", lines);
+    }
+
+    private Border CreateCardIconVisual(CardConfig card, Brush accentBrush, Brush accentSoftBrush, double size)
+    {
+        var bmp = AppIconService.ResolveCardIconBitmap(card, _config.Settings.AppIconStyle, out var effectiveMode);
+        if (bmp is not null)
+        {
+            return new Border
+            {
+                Width = size,
+                Height = size,
+                CornerRadius = new CornerRadius(size * 0.25),
+                Background = effectiveMode == IconModes.AppThemed
+                    ? accentSoftBrush
+                    : new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                Child = CreateHighQualityImage(bmp, size * 0.68),
+            };
+        }
+
+        return CreateVectorIconBadge(card.Icon, accentBrush, accentSoftBrush, size);
+    }
+
+    private static Image CreateHighQualityImage(System.Windows.Media.Imaging.BitmapSource source, double iconSize)
+    {
+        var img = new Image
+        {
+            Source = source,
+            Width = iconSize,
+            Height = iconSize,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+        return img;
+    }
+
+    private static Border CreateVectorIconBadge(string iconId, Brush accentBrush, Brush accentSoftBrush, double size)
     {
         return new Border
         {
             Width = size,
             Height = size,
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(size * 0.25),
             Background = accentSoftBrush,
             BorderBrush = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
             BorderThickness = new Thickness(1),
@@ -645,7 +974,8 @@ public partial class MainWindow : Window
         SplitSideConfig? sideCfg,
         string sideKey,
         Brush accentBrush,
-        Brush accentSoftBrush)
+        Brush accentSoftBrush,
+        bool compact)
     {
         var label = sideCfg?.Label ?? (sideKey == "left" ? "Bal oldal" : "Jobb oldal");
         var rawPath = sideCfg?.Path ?? string.Empty;
@@ -656,15 +986,15 @@ public partial class MainWindow : Window
 
         var btn = new Button
         {
-            MinHeight = 62,
-            Padding = new Thickness(12, 9, 12, 9),
+            MinHeight = compact ? 42 : 62,
+            Padding = compact ? new Thickness(7, 4, 7, 4) : new Thickness(12, 9, 12, 9),
             Cursor = Cursors.Hand,
             ToolTip = rawPath,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Tag = "SplitHalf",
             Background = normalBg,
             BorderBrush = normalBorder,
-            Template = CreateSplitHalfTemplate(),
+            Template = CreateSplitHalfTemplate(compact ? 8 : 11),
         };
 
         btn.MouseEnter += (_, _) =>
@@ -678,24 +1008,24 @@ public partial class MainWindow : Window
             btn.BorderBrush = normalBorder;
         };
 
-        var stack = new StackPanel();
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var topGrid = new Grid();
 
         var labelPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         labelPanel.Children.Add(new Path
         {
             Data = Geometry.Parse("M6 4 L20 12 L6 20 Z"),
-            Width = 11,
-            Height = 11,
+            Width = compact ? 9 : 11,
+            Height = compact ? 9 : 11,
             Stretch = Stretch.Uniform,
             Fill = accentBrush,
-            Margin = new Thickness(0, 0, 7, 0),
+            Margin = new Thickness(0, 0, compact ? 5 : 7, 0),
             VerticalAlignment = VerticalAlignment.Center,
         });
         labelPanel.Children.Add(new TextBlock
         {
             Text = label,
-            FontSize = 14,
+            FontSize = compact ? 11.5 : 14,
             FontWeight = FontWeights.Bold,
             Foreground = (Brush)FindResource("TextPrimaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -706,8 +1036,8 @@ public partial class MainWindow : Window
         {
             topGrid.Children.Add(new Ellipse
             {
-                Width = 7,
-                Height = 7,
+                Width = compact ? 6 : 7,
+                Height = compact ? 6 : 7,
                 Fill = (Brush)FindResource("WarningBrush"),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -716,15 +1046,18 @@ public partial class MainWindow : Window
         }
 
         stack.Children.Add(topGrid);
-        stack.Children.Add(new TextBlock
+        if (!compact)
         {
-            Text = ShortenPath(rawPath),
-            FontFamily = (FontFamily)FindResource("MonoFont"),
-            FontSize = 11,
-            Foreground = (Brush)FindResource("TextMutedBrush"),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 4, 0, 0),
-        });
+            stack.Children.Add(new TextBlock
+            {
+                Text = ShortenPath(rawPath),
+                FontFamily = (FontFamily)FindResource("MonoFont"),
+                FontSize = 11,
+                Foreground = (Brush)FindResource("TextMutedBrush"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 4, 0, 0),
+            });
+        }
 
         btn.Content = stack;
         btn.Click += (_, ev) =>
@@ -736,13 +1069,13 @@ public partial class MainWindow : Window
         return btn;
     }
 
-    private static ControlTemplate CreateSplitHalfTemplate()
+    private static ControlTemplate CreateSplitHalfTemplate(double cornerRadius)
     {
         var borderFactory = new FrameworkElementFactory(typeof(Border));
         borderFactory.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
         borderFactory.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(BorderBrushProperty));
         borderFactory.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(11));
+        borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(cornerRadius));
         borderFactory.SetValue(Border.PaddingProperty, new TemplateBindingExtension(PaddingProperty));
 
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -807,6 +1140,26 @@ public partial class MainWindow : Window
 
         menu.Items.Add(new Separator { Style = sepStyle });
 
+        // Quick Icon Mode Options
+        var currentMode = IconModes.Normalize(card.IconMode);
+        void AddIconModeMenuItem(string title, string mode)
+        {
+            var prefix = currentMode == mode ? "✓ " : "   ";
+            var item = new MenuItem { Header = prefix + title, Style = itemStyle };
+            item.Click += (_, _) =>
+            {
+                _configService.UpdateCardIconMode(_config, card.Id, mode);
+                RenderSections();
+            };
+            menu.Items.Add(item);
+        }
+
+        AddIconModeMenuItem("Ikon: Eredeti app", IconModes.AppOriginal);
+        AddIconModeMenuItem("Ikon: Témázott app", IconModes.AppThemed);
+        AddIconModeMenuItem("Ikon: Vektoros", IconModes.Vector);
+
+        menu.Items.Add(new Separator { Style = sepStyle });
+
         if (card.Type == CardTypes.SplitApp)
         {
             var copyLeft = new MenuItem { Header = "Bal oldali útvonal másolása", Style = itemStyle };
@@ -842,7 +1195,51 @@ public partial class MainWindow : Window
         return menu;
     }
 
-    // Drag & Drop Reordering
+    // Internal Reorder & External File/Folder/URL Drag-and-Drop
+    private static bool IsExternalDrop(IDataObject data)
+    {
+        if (data.GetDataPresent("BG3CardId"))
+        {
+            return false;
+        }
+        if (data.GetDataPresent(DataFormats.FileDrop))
+        {
+            return true;
+        }
+        if (data.GetDataPresent(DataFormats.UnicodeText))
+        {
+            var text = data.GetData(DataFormats.UnicodeText) as string;
+            return ShellDropHelper.TryCreateCardFromDroppedText(text, null) is not null;
+        }
+        return false;
+    }
+
+    private void OnWindowDragOver(object sender, DragEventArgs e)
+    {
+        if (!IsExternalDrop(e.Data)) return;
+        e.Effects = DragDropEffects.Copy;
+        ExternalDropOverlay.Visibility = Visibility.Visible;
+        e.Handled = true;
+    }
+
+    private void OnWindowDragLeave(object sender, DragEventArgs e)
+    {
+        var pt = e.GetPosition(this);
+        if (pt.X <= 0 || pt.Y <= 0 || pt.X >= ActualWidth || pt.Y >= ActualHeight)
+        {
+            ExternalDropOverlay.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnWindowDrop(object sender, DragEventArgs e)
+    {
+        ExternalDropOverlay.Visibility = Visibility.Collapsed;
+        if (!IsExternalDrop(e.Data)) return;
+
+        HandleExternalDrop(e.Data, targetSectionId: null);
+        e.Handled = true;
+    }
+
     private void BindCardDragEvents(Border cardBorder, CardConfig card)
     {
         cardBorder.PreviewMouseLeftButtonDown += (_, ev) =>
@@ -875,46 +1272,150 @@ public partial class MainWindow : Window
 
         cardBorder.DragOver += (_, ev) =>
         {
-            if (!ev.Data.GetDataPresent("BG3CardId")) return;
-            var draggedId = ev.Data.GetData("BG3CardId") as string;
-            if (string.IsNullOrEmpty(draggedId) || draggedId == card.Id) return;
-            ev.Effects = DragDropEffects.Move;
-            ev.Handled = true;
+            if (ev.Data.GetDataPresent("BG3CardId"))
+            {
+                var draggedId = ev.Data.GetData("BG3CardId") as string;
+                if (string.IsNullOrEmpty(draggedId) || draggedId == card.Id) return;
+                ev.Effects = DragDropEffects.Move;
+                ev.Handled = true;
+            }
+            else if (IsExternalDrop(ev.Data))
+            {
+                ev.Effects = DragDropEffects.Copy;
+                ExternalDropOverlay.Visibility = Visibility.Visible;
+                ev.Handled = true;
+            }
         };
 
         cardBorder.Drop += (_, ev) =>
         {
-            if (!ev.Data.GetDataPresent("BG3CardId")) return;
-            var draggedId = ev.Data.GetData("BG3CardId") as string;
-            if (string.IsNullOrEmpty(draggedId) || draggedId == card.Id) return;
+            ExternalDropOverlay.Visibility = Visibility.Collapsed;
+            if (ev.Data.GetDataPresent("BG3CardId"))
+            {
+                var draggedId = ev.Data.GetData("BG3CardId") as string;
+                if (string.IsNullOrEmpty(draggedId) || draggedId == card.Id) return;
 
-            var pos = ev.GetPosition(cardBorder);
-            var insertAfter = pos.X > cardBorder.ActualWidth / 2.0;
-            _configService.MoveCardRelativeToTarget(_config, draggedId, card.Id, card.SectionId, insertAfter);
-            RenderSections();
-            ev.Handled = true;
+                var pos = ev.GetPosition(cardBorder);
+                var insertAfter = pos.X > cardBorder.ActualWidth / 2.0;
+                _configService.MoveCardRelativeToTarget(_config, draggedId, card.Id, card.SectionId, insertAfter);
+                RenderSections();
+                ev.Handled = true;
+            }
+            else if (IsExternalDrop(ev.Data))
+            {
+                HandleExternalDrop(ev.Data, card.SectionId);
+                ev.Handled = true;
+            }
         };
     }
 
-    private void BindSectionDropEvents(WrapPanel wrap, string sectionId)
+    private void BindSectionDropEvents(WrapPanel wrap, Border dropFrame, string sectionId)
     {
         wrap.DragOver += (_, ev) =>
         {
-            if (!ev.Data.GetDataPresent("BG3CardId")) return;
-            ev.Effects = DragDropEffects.Move;
-            ev.Handled = true;
+            if (ev.Data.GetDataPresent("BG3CardId"))
+            {
+                ev.Effects = DragDropEffects.Move;
+                dropFrame.BorderBrush = (Brush)FindResource("GoldAccentBrush");
+                ev.Handled = true;
+            }
+            else if (IsExternalDrop(ev.Data))
+            {
+                ev.Effects = DragDropEffects.Copy;
+                dropFrame.BorderBrush = (Brush)FindResource("GoldAccentBrush");
+                dropFrame.Background = (Brush)FindResource("GoldSoftBrush");
+                ExternalDropOverlay.Visibility = Visibility.Visible;
+                ev.Handled = true;
+            }
+        };
+
+        wrap.DragLeave += (_, _) =>
+        {
+            dropFrame.BorderBrush = Brushes.Transparent;
+            dropFrame.Background = Brushes.Transparent;
         };
 
         wrap.Drop += (_, ev) =>
         {
-            if (!ev.Data.GetDataPresent("BG3CardId")) return;
-            var draggedId = ev.Data.GetData("BG3CardId") as string;
-            if (string.IsNullOrEmpty(draggedId)) return;
+            dropFrame.BorderBrush = Brushes.Transparent;
+            dropFrame.Background = Brushes.Transparent;
+            ExternalDropOverlay.Visibility = Visibility.Collapsed;
 
-            _configService.MoveCardToSectionEnd(_config, draggedId, sectionId);
-            RenderSections();
-            ev.Handled = true;
+            if (ev.Data.GetDataPresent("BG3CardId"))
+            {
+                var draggedId = ev.Data.GetData("BG3CardId") as string;
+                if (string.IsNullOrEmpty(draggedId)) return;
+
+                _configService.MoveCardToSectionEnd(_config, draggedId, sectionId);
+                RenderSections();
+                ev.Handled = true;
+            }
+            else if (IsExternalDrop(ev.Data))
+            {
+                HandleExternalDrop(ev.Data, sectionId);
+                ev.Handled = true;
+            }
         };
+    }
+
+    private void HandleExternalDrop(IDataObject data, string? targetSectionId)
+    {
+        var defaultAppIconMode = GlobalIconStyles.Normalize(_config.Settings.AppIconStyle) == GlobalIconStyles.Themed
+            ? IconModes.AppThemed
+            : IconModes.AppOriginal;
+
+        var candidates = new List<CardConfig>();
+
+        if (data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] files)
+        {
+            foreach (var rawPath in files)
+            {
+                var created = ShellDropHelper.CreateCardFromDroppedPath(rawPath, targetSectionId, defaultAppIconMode);
+                if (created is not null)
+                {
+                    candidates.Add(created);
+                }
+            }
+        }
+        else if (data.GetDataPresent(DataFormats.UnicodeText))
+        {
+            var text = data.GetData(DataFormats.UnicodeText) as string;
+            var linkCard = ShellDropHelper.TryCreateCardFromDroppedText(text, targetSectionId);
+            if (linkCard is not null)
+            {
+                candidates.Add(linkCard);
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            ShowToast("A behúzott elem nem adható hozzá gombként.", ToastKind.Warning);
+            return;
+        }
+
+        var fallbackSectionId = _config.Sections.FirstOrDefault()?.Id ?? "custom";
+        var added = new List<CardConfig>();
+
+        foreach (var candidate in candidates)
+        {
+            if (!_config.Sections.Any(s => s.Id == candidate.SectionId))
+            {
+                candidate.SectionId = fallbackSectionId;
+            }
+            added.Add(_configService.AddCard(_config, candidate));
+        }
+
+        UpdateTopbarCounts();
+        RenderSections();
+
+        if (added.Count == 1)
+        {
+            ShowToast($"Hozzáadva: {added[0].Title}", ToastKind.Success, 3000);
+        }
+        else
+        {
+            ShowToast($"{added.Count} új gomb hozzáadva a dashboardhoz.", ToastKind.Success, 3200);
+        }
     }
 
     private static bool IsInsideButton(DependencyObject? source)
@@ -976,6 +1477,27 @@ public partial class MainWindow : Window
             var failDetails = string.Join(" | ", summary.Failed.Select(f => $"{f.Title}: {f.Message}"));
             ShowToast($"Hibás útvonalak ({summary.Failed.Count}): {failDetails}", ToastKind.Error, 6500);
         }
+    }
+
+    // Mode Toggles
+    private void OnToggleCompactModeClick(object sender, RoutedEventArgs e)
+    {
+        _configService.UpdateCompactMode(_config, !_config.Settings.CompactMode);
+        ApplyCompactModeState();
+        RenderSections();
+    }
+
+    private void OnCycleIconStyleClick(object sender, RoutedEventArgs e)
+    {
+        var nextStyle = GlobalIconStyles.Normalize(_config.Settings.AppIconStyle) switch
+        {
+            GlobalIconStyles.PerCard => GlobalIconStyles.Original,
+            GlobalIconStyles.Original => GlobalIconStyles.Themed,
+            _ => GlobalIconStyles.PerCard,
+        };
+        _configService.UpdateAppIconStyle(_config, nextStyle);
+        ApplyIconStyleButtonState();
+        RenderSections();
     }
 
     // Card CRUD Dialogs
@@ -1343,6 +1865,11 @@ public partial class MainWindow : Window
             e.Handled = true;
             SearchTextBox.Focus();
             SearchTextBox.SelectAll();
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.M)
+        {
+            e.Handled = true;
+            OnToggleCompactModeClick(this, new RoutedEventArgs());
         }
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.S)
         {

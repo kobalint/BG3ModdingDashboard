@@ -27,6 +27,7 @@ public partial class CardEditorDialog : Window
 
     private string _selectedType = CardTypes.Folder;
     private string _selectedIcon = "folder";
+    private string _selectedIconMode = IconModes.Vector;
     private string _selectedColor = "#d4a853";
     private bool _suppressHexChange;
 
@@ -60,11 +61,13 @@ public partial class CardEditorDialog : Window
             LeftPathTextBox.Text = editingCard.Left?.Path ?? string.Empty;
             RightLabelTextBox.Text = editingCard.Right?.Label ?? string.Empty;
             RightPathTextBox.Text = editingCard.Right?.Path ?? string.Empty;
+            CustomIconPathTextBox.Text = editingCard.CustomIconPath ?? string.Empty;
             IncludeLaunchAllCheckBox.IsChecked = editingCard.IncludeInLaunchAll;
 
             SelectIcon(editingCard.Icon);
             SelectColor(editingCard.AccentColor);
             SelectType(editingCard.Type, preserveUserIcon: true);
+            SelectIconMode(editingCard.IconMode);
         }
         else
         {
@@ -77,9 +80,14 @@ public partial class CardEditorDialog : Window
             SelectIcon("folder");
             SelectColor("#d4a853");
             SelectType(CardTypes.Folder, preserveUserIcon: true);
+            SelectIconMode(IconModes.Vector);
         }
 
-        Loaded += (_, _) => TitleTextBox.Focus();
+        Loaded += (_, _) =>
+        {
+            RefreshIconPreview();
+            TitleTextBox.Focus();
+        };
     }
 
     private void BuildIconPicker()
@@ -222,6 +230,92 @@ public partial class CardEditorDialog : Window
         }
 
         UpdateUrlHint();
+        RefreshIconPreview();
+    }
+
+    private void OnIconModeButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string mode)
+        {
+            SelectIconMode(mode);
+        }
+    }
+
+    private void SelectIconMode(string mode)
+    {
+        _selectedIconMode = IconModes.Normalize(mode);
+        var modeButtons = new[] { IconModeVectorBtn, IconModeOriginalBtn, IconModeThemedBtn };
+        foreach (var btn in modeButtons)
+        {
+            btn.Template = CreateOptionButtonTemplate(9);
+            var isSelected = (btn.Tag as string) == _selectedIconMode;
+            btn.Background = isSelected
+                ? (Brush)FindResource("GoldSoftBrush")
+                : (Brush)FindResource("BgInputBrush");
+            btn.BorderBrush = isSelected
+                ? (Brush)FindResource("GoldAccentBrush")
+                : (Brush)FindResource("BorderSubtleBrush");
+        }
+
+        VectorPickerHeading.Text = _selectedIconMode == IconModes.Vector
+            ? "Ikon választása"
+            : "Tartalék vektoros ikon (ha az app ikon nem található)";
+
+        RefreshIconPreview();
+    }
+
+    private void OnIconSourceTextChanged(object sender, TextChangedEventArgs e)
+    {
+        RefreshIconPreview();
+    }
+
+    private void RefreshIconPreview()
+    {
+        if (IconPreviewBorder is null) return;
+
+        Color accentColor;
+        try
+        {
+            accentColor = (Color)ColorConverter.ConvertFromString(_selectedColor);
+        }
+        catch
+        {
+            accentColor = Color.FromRgb(0xD4, 0xA8, 0x53);
+        }
+
+        var accentBrush = new SolidColorBrush(accentColor);
+        var accentSoftBrush = new SolidColorBrush(Color.FromArgb(38, accentColor.R, accentColor.G, accentColor.B));
+
+        string? sourcePath = !string.IsNullOrWhiteSpace(CustomIconPathTextBox.Text)
+            ? CustomIconPathTextBox.Text
+            : _selectedType switch
+            {
+                CardTypes.App or CardTypes.Folder => PathTextBox.Text,
+                CardTypes.SplitApp => !string.IsNullOrWhiteSpace(LeftPathTextBox.Text)
+                    ? LeftPathTextBox.Text
+                    : RightPathTextBox.Text,
+                _ => null,
+            };
+
+        var bmp = AppIconService.ResolveIconForPreview(sourcePath, _selectedIconMode, _selectedColor);
+        if (bmp is not null)
+        {
+            IconPreviewImage.Source = bmp;
+            IconPreviewImage.Visibility = Visibility.Visible;
+            IconPreviewVector.Visibility = Visibility.Collapsed;
+            IconPreviewBorder.Background = _selectedIconMode == IconModes.AppThemed
+                ? accentSoftBrush
+                : new SolidColorBrush(Color.FromArgb(24, 255, 255, 255));
+        }
+        else
+        {
+            IconPreviewImage.Source = null;
+            IconPreviewImage.Visibility = Visibility.Collapsed;
+            IconPreviewVector.Data = IconLibrary.GetGeometry(_selectedIcon);
+            IconPreviewVector.Stroke = accentBrush;
+            IconPreviewVector.Visibility = Visibility.Visible;
+            IconPreviewBorder.Background = accentSoftBrush;
+        }
     }
 
     private void SelectIcon(string iconId)
@@ -245,6 +339,8 @@ public partial class CardEditorDialog : Window
                     : (Brush)FindResource("TextSecondaryBrush");
             }
         }
+
+        RefreshIconPreview();
     }
 
     private void SelectColor(string hex)
@@ -271,6 +367,8 @@ public partial class CardEditorDialog : Window
             var isSelected = string.Equals(preset, normalized, StringComparison.OrdinalIgnoreCase);
             btn.BorderBrush = isSelected ? Brushes.White : Brushes.Transparent;
         }
+
+        RefreshIconPreview();
     }
 
     private void OnColorHexChanged(object sender, TextChangedEventArgs e)
@@ -290,6 +388,7 @@ public partial class CardEditorDialog : Window
                         ? Brushes.White
                         : Brushes.Transparent;
                 }
+                RefreshIconPreview();
             }
             catch
             {
@@ -343,6 +442,30 @@ public partial class CardEditorDialog : Window
 
     private void OnBrowseRightClick(object sender, RoutedEventArgs e) => BrowseExecutableInto(RightPathTextBox);
 
+    private void OnBrowseCustomIconClick(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Válassz ikon fájlt (.exe, .ico, .png)",
+            Filter = "Ikon források (*.exe;*.ico;*.png;*.jpg;*.bmp;*.dll)|*.exe;*.ico;*.png;*.jpg;*.bmp;*.dll|Minden fájl (*.*)|*.*",
+            InitialDirectory = ResolveInitialDir(CustomIconPathTextBox.Text) ?? string.Empty,
+        };
+        if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FileName))
+        {
+            CustomIconPathTextBox.Text = dlg.FileName;
+            if (_selectedIconMode == IconModes.Vector)
+            {
+                SelectIconMode(IconModes.AppOriginal);
+            }
+        }
+    }
+
+    private void OnClearCustomIconClick(object sender, RoutedEventArgs e)
+    {
+        CustomIconPathTextBox.Text = string.Empty;
+        RefreshIconPreview();
+    }
+
     private static string? ResolveInitialDir(string? currentPath)
     {
         var expanded = LauncherService.ResolveLocalPath(currentPath);
@@ -395,6 +518,8 @@ public partial class CardEditorDialog : Window
             Title = TitleTextBox.Text,
             Subtitle = SubtitleTextBox.Text,
             Icon = _selectedIcon,
+            IconMode = _selectedIconMode,
+            CustomIconPath = CustomIconPathTextBox.Text,
             AccentColor = accent,
             IncludeInLaunchAll = IncludeLaunchAllCheckBox.IsChecked == true,
         };
