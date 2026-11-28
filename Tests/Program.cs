@@ -423,6 +423,21 @@ internal static class Program
         var free = ScreenBoundsHelper.DetectEdgeSnap(new Rect(500, 350, 600, 68), workArea, threshold: 24);
         Assert(free.Edge == DockEdges.None && Math.Abs(free.Left - 500) < 0.1 && Math.Abs(free.Top - 350) < 0.1, "Free position should not snap");
 
+        // Overhanging horizontal dock dragged to right or left edge using cursor position
+        var overhangRight = ScreenBoundsHelper.DetectEdgeSnap(
+            new Rect(1500, 300, 800, 68),
+            workArea,
+            threshold: 28,
+            cursorPos: new Point(1910, 334));
+        Assert(overhangRight.Edge == DockEdges.Right, "Overhanging horizontal dock should snap to Right edge via cursor");
+
+        var overhangLeft = ScreenBoundsHelper.DetectEdgeSnap(
+            new Rect(-380, 300, 800, 68),
+            workArea,
+            threshold: 28,
+            cursorPos: new Point(8, 334));
+        Assert(overhangLeft.Edge == DockEdges.Left, "Overhanging horizontal dock should snap to Left edge via cursor");
+
         var clamped = ScreenBoundsHelper.ClampPositionToVisibleArea(5000, -400, 800, 600, workArea, workArea);
         Assert(clamped.X <= workArea.Right && clamped.Y >= workArea.Top, "Off-screen coordinates must clamp back into visible screen");
 
@@ -514,6 +529,9 @@ internal static class Program
         bg3Split.IconMode = IconModes.AppThemed;
         var editDialog = new CardEditorDialog(seed.Sections, bg3Split);
         editDialog.Close();
+
+        var settingsDialog = new SettingsDialog(cfg.Settings, cfgPath, () => { });
+        settingsDialog.Close();
 
         Console.WriteLine("PASS: TestWpfXamlInstantiation");
     }

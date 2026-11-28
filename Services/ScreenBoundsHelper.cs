@@ -14,6 +14,13 @@ public static class ScreenBoundsHelper
     private const uint MonitorDefaultToNearest = 2;
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct PointNative
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct RectNative
     {
         public int Left;
@@ -32,11 +39,75 @@ public static class ScreenBoundsHelper
     }
 
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out PointNative lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(PointNative pt, uint dwFlags);
+
+    [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfoNative lpmi);
+
+    public static Point GetCursorPositionDip(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        try
+        {
+            if (GetCursorPos(out var pt))
+            {
+                var dpi = VisualTreeHelper.GetDpi(window);
+                var sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+                var sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+                return new Point(pt.X / sx, pt.Y / sy);
+            }
+        }
+        catch
+        {
+            // Fall back to center of window.
+        }
+
+        return new Point(window.Left + window.ActualWidth / 2.0, window.Top + window.ActualHeight / 2.0);
+    }
+
+    public static Rect GetMonitorWorkAreaForPointDip(Point cursorDip, Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        try
+        {
+            var dpi = VisualTreeHelper.GetDpi(window);
+            var sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+            var sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+
+            var pt = new PointNative
+            {
+                X = (int)Math.Round(cursorDip.X * sx),
+                Y = (int)Math.Round(cursorDip.Y * sy),
+            };
+            var hMon = MonitorFromPoint(pt, MonitorDefaultToNearest);
+            if (hMon != IntPtr.Zero)
+            {
+                var info = new MonitorInfoNative { cbSize = Marshal.SizeOf<MonitorInfoNative>() };
+                if (GetMonitorInfo(hMon, ref info))
+                {
+                    return new Rect(
+                        info.rcWork.Left / sx,
+                        info.rcWork.Top / sy,
+                        (info.rcWork.Right - info.rcWork.Left) / sx,
+                        (info.rcWork.Bottom - info.rcWork.Top) / sy);
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to window's monitor work area.
+        }
+
+        return GetMonitorWorkAreaDip(window);
+    }
 
     public static Rect GetMonitorWorkAreaDip(Window window)
     {
@@ -109,40 +180,91 @@ public static class ScreenBoundsHelper
             Math.Clamp(top, minTop, maxTop));
     }
 
-    public static EdgeSnapResult DetectEdgeSnap(Rect windowRect, Rect workArea, double threshold = 22.0)
+    public static EdgeSnapResult DetectEdgeSnap(
+        Rect windowRect,
+        Rect workArea,
+        double threshold = 28.0,
+        Point? cursorPos = null)
     {
         const double edgePadding = 6.0;
+        const double cursorThreshold = 42.0;
 
-        var distLeft = Math.Abs(windowRect.Left - workArea.Left);
-        var distRight = Math.Abs(workArea.Right - windowRect.Right);
-        var distTop = Math.Abs(windowRect.Top - workArea.Top);
-        var distBottom = Math.Abs(workArea.Bottom - windowRect.Bottom);
-
-        var candidates = new (string Edge, double Distance)[]
+        // 1. Cursor proximity check: dragging a wide dock to Left/Right edge always snaps cleanly.
+        if (cursorPos.HasValue)
         {
-            (DockEdges.Left, distLeft),
-            (DockEdges.Right, distRight),
-            (DockEdges.Top, distTop),
-            (DockEdges.Bottom, distBottom),
-        };
+            var c = cursorPos.Value;
+            var cLeft = Math.Max(0, c.X - workArea.Left);
+            var cRight = Math.Max(0, workArea.Right - c.X);
+            var cTop = Math.Max(0, c.Y - workArea.Top);
+            var cBottom = Math.Max(0, workArea.Bottom - c.Y);
 
-        var bestEdge = DockEdges.None;
-        var bestDist = double.MaxValue;
-        foreach (var (edge, dist) in candidates)
-        {
-            if (dist <= threshold && dist < bestDist)
+            var cursorCandidates = new (string Edge, double Distance)[]
             {
-                bestDist = dist;
-                bestEdge = edge;
+                (DockEdges.Left, cLeft),
+                (DockEdges.Right, cRight),
+                (DockEdges.Top, cTop),
+                (DockEdges.Bottom, cBottom),
+            };
+
+            var bestCursorEdge = DockEdges.None;
+            var bestCursorDist = double.MaxValue;
+            foreach (var (edge, dist) in cursorCandidates)
+            {
+                if (dist <= cursorThreshold && dist < bestCursorDist)
+                {
+                    bestCursorDist = dist;
+                    bestCursorEdge = edge;
+                }
+            }
+
+            if (bestCursorEdge != DockEdges.None)
+            {
+                return ComputeEdgeCoordinates(
+                    bestCursorEdge,
+                    windowRect.Width,
+                    windowRect.Height,
+                    workArea,
+                    windowRect.Left,
+                    windowRect.Top,
+                    edgePadding);
             }
         }
+
+        // 2. Signed overhang edge proximity check.
+        var bestEdge = DockEdges.None;
+        var bestDist = double.MaxValue;
+
+        void ConsiderEdge(string edge, double signedGap)
+        {
+            if (signedGap <= threshold)
+            {
+                var effective = Math.Max(0, signedGap);
+                if (effective < bestDist)
+                {
+                    bestDist = effective;
+                    bestEdge = edge;
+                }
+            }
+        }
+
+        ConsiderEdge(DockEdges.Left, windowRect.Left - workArea.Left);
+        ConsiderEdge(DockEdges.Right, workArea.Right - windowRect.Right);
+        ConsiderEdge(DockEdges.Top, windowRect.Top - workArea.Top);
+        ConsiderEdge(DockEdges.Bottom, workArea.Bottom - windowRect.Bottom);
 
         if (bestEdge == DockEdges.None)
         {
             return new EdgeSnapResult(DockEdges.None, windowRect.Left, windowRect.Top);
         }
 
-        return ComputeEdgeCoordinates(bestEdge, windowRect.Width, windowRect.Height, workArea, windowRect.Left, windowRect.Top, edgePadding);
+        return ComputeEdgeCoordinates(
+            bestEdge,
+            windowRect.Width,
+            windowRect.Height,
+            workArea,
+            windowRect.Left,
+            windowRect.Top,
+            edgePadding);
     }
 
     public static Point ComputeDockedPosition(

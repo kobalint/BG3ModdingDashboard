@@ -634,26 +634,71 @@ public partial class MainWindow : Window
         }
     }
 
-    private void PositionRocketDockWindow(bool persist)
+    private void PositionRocketDockWindow(
+        bool persist,
+        double? preferredCenterX = null,
+        double? preferredCenterY = null,
+        Rect? targetWorkArea = null)
     {
         _suppressBoundsPersistence = true;
         try
         {
-            UpdateLayout();
-            var workArea = ScreenBoundsHelper.GetMonitorWorkAreaDip(this);
-            var dockW = Math.Max(64, ActualWidth > 0 ? ActualWidth : RocketDockShell.DesiredSize.Width);
-            var dockH = Math.Max(64, ActualHeight > 0 ? ActualHeight : RocketDockShell.DesiredSize.Height);
+            var workArea = targetWorkArea ?? ScreenBoundsHelper.GetMonitorWorkAreaDip(this);
+            RocketDockRoot.Measure(new Size(workArea.Width, workArea.Height));
+            var dockW = Math.Max(64, RocketDockRoot.DesiredSize.Width);
+            var dockH = Math.Max(64, RocketDockRoot.DesiredSize.Height);
+
+            var prefLeft = preferredCenterX.HasValue
+                ? preferredCenterX.Value - dockW / 2.0
+                : _config.Settings.DockLeft;
+            var prefTop = preferredCenterY.HasValue
+                ? preferredCenterY.Value - dockH / 2.0
+                : _config.Settings.DockTop;
 
             var pos = ScreenBoundsHelper.ComputeDockedPosition(
                 _config.Settings.DockEdge,
                 dockW,
                 dockH,
                 workArea,
-                _config.Settings.DockLeft,
-                _config.Settings.DockTop);
+                prefLeft,
+                prefTop);
 
             Left = pos.X;
             Top = pos.Y;
+
+            if (persist)
+            {
+                _configService.UpdateDockState(_config, true, _config.Settings.DockEdge, Left, Top);
+            }
+
+            Dispatcher.BeginInvoke(
+                DispatcherPriority.Loaded,
+                new Action(() => AlignDockAfterLayout(workArea, prefLeft, prefTop, persist)));
+        }
+        finally
+        {
+            _suppressBoundsPersistence = false;
+        }
+    }
+
+    private void AlignDockAfterLayout(Rect workArea, double? prefLeft, double? prefTop, bool persist)
+    {
+        if (!_config.Settings.DockMode) return;
+
+        _suppressBoundsPersistence = true;
+        try
+        {
+            var finalW = ActualWidth > 10 ? ActualWidth : Math.Max(64, RocketDockRoot.DesiredSize.Width);
+            var finalH = ActualHeight > 10 ? ActualHeight : Math.Max(64, RocketDockRoot.DesiredSize.Height);
+            var aligned = ScreenBoundsHelper.ComputeDockedPosition(
+                _config.Settings.DockEdge,
+                finalW,
+                finalH,
+                workArea,
+                prefLeft,
+                prefTop);
+            Left = aligned.X;
+            Top = aligned.Y;
 
             if (persist)
             {
@@ -847,50 +892,36 @@ public partial class MainWindow : Window
 
     private void SnapAndPersistDockAfterDrag()
     {
-        var workArea = ScreenBoundsHelper.GetMonitorWorkAreaDip(this);
+        var cursorDip = ScreenBoundsHelper.GetCursorPositionDip(this);
+        var workArea = ScreenBoundsHelper.GetMonitorWorkAreaForPointDip(cursorDip, this);
         var currentRect = new Rect(Left, Top, ActualWidth, ActualHeight);
-        var snap = ScreenBoundsHelper.DetectEdgeSnap(currentRect, workArea, threshold: 24.0);
+        var snap = ScreenBoundsHelper.DetectEdgeSnap(currentRect, workArea, threshold: 28.0, cursorPos: cursorDip);
 
         var oldEdge = DockEdges.Normalize(_config.Settings.DockEdge);
         _config.Settings.DockEdge = snap.Edge;
 
         if (DockEdges.IsVertical(oldEdge) != DockEdges.IsVertical(snap.Edge))
         {
-            _suppressBoundsPersistence = true;
-            try
-            {
-                RenderRocketDock();
-                UpdateLayout();
-                var dockedPos = ScreenBoundsHelper.ComputeDockedPosition(
-                    snap.Edge,
-                    ActualWidth,
-                    ActualHeight,
-                    workArea,
-                    snap.Left,
-                    snap.Top);
-                Left = dockedPos.X;
-                Top = dockedPos.Y;
-            }
-            finally
-            {
-                _suppressBoundsPersistence = false;
-            }
-        }
-        else
-        {
-            _suppressBoundsPersistence = true;
-            try
-            {
-                Left = snap.Left;
-                Top = snap.Top;
-            }
-            finally
-            {
-                _suppressBoundsPersistence = false;
-            }
+            RenderRocketDock();
+            PositionRocketDockWindow(
+                persist: true,
+                preferredCenterX: cursorDip.X,
+                preferredCenterY: cursorDip.Y,
+                targetWorkArea: workArea);
+            return;
         }
 
-        _configService.UpdateDockState(_config, true, _config.Settings.DockEdge, Left, Top);
+        if (snap.Edge != DockEdges.None)
+        {
+            PositionRocketDockWindow(
+                persist: true,
+                preferredCenterX: DockEdges.IsVertical(snap.Edge) ? null : Left + ActualWidth / 2.0,
+                preferredCenterY: DockEdges.IsVertical(snap.Edge) ? Top + ActualHeight / 2.0 : null,
+                targetWorkArea: workArea);
+            return;
+        }
+
+        _configService.UpdateDockState(_config, true, DockEdges.None, Left, Top);
     }
 
     private ContextMenu BuildDockBackgroundContextMenu()
@@ -983,6 +1014,10 @@ public partial class MainWindow : Window
         updItem.Click += async (_, _) => await CheckAndMaybeApplyUpdateAsync(manualTrigger: true);
         menu.Items.Add(updItem);
 
+        var settingsItem = new MenuItem { Header = "Beállítások...", Style = itemStyle };
+        settingsItem.Click += (_, _) => OnOpenSettingsClick(this, new RoutedEventArgs());
+        menu.Items.Add(settingsItem);
+
         menu.Items.Add(new Separator { Style = sepStyle });
 
         var expandItem = new MenuItem { Header = "Teljes Dashboard nézet", Style = itemStyle };
@@ -1053,6 +1088,60 @@ public partial class MainWindow : Window
         {
             RenderSections();
         }
+    }
+
+    private void OnOpenSettingsClick(object sender, RoutedEventArgs e)
+    {
+        var wasDock = _config.Settings.DockMode;
+        var prevEdge = DockEdges.Normalize(_config.Settings.DockEdge);
+
+        var dlg = new SettingsDialog(
+            _config.Settings,
+            _configService.ConfigPath,
+            () => ApplySettingsFromDialogLive(ref wasDock, ref prevEdge),
+            () => _ = CheckAndMaybeApplyUpdateAsync(manualTrigger: true))
+        {
+            Owner = this,
+        };
+        dlg.ShowDialog();
+    }
+
+    private void ApplySettingsFromDialogLive(ref bool wasDock, ref string prevEdge)
+    {
+        Topmost = _config.Settings.AlwaysOnTop;
+        _configService.Save(_config);
+
+        ApplyVisualThemeState();
+        ApplyCompactModeState();
+        ApplyIconStyleButtonState();
+        UpdateUpdateButtonMenu();
+
+        var isDock = _config.Settings.DockMode;
+        var newEdge = DockEdges.Normalize(_config.Settings.DockEdge);
+
+        if (isDock && !wasDock)
+        {
+            SwitchToDockVisuals(persist: true);
+        }
+        else if (!isDock && wasDock)
+        {
+            SwitchToNormalDashboard();
+        }
+        else if (isDock)
+        {
+            RenderRocketDock();
+            if (newEdge != prevEdge)
+            {
+                PositionRocketDockWindow(persist: true);
+            }
+        }
+        else
+        {
+            RenderSections();
+        }
+
+        wasDock = isDock;
+        prevEdge = newEdge;
     }
 
     // GitHub Auto-Update
