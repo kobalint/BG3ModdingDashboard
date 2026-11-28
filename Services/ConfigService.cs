@@ -52,6 +52,15 @@ public sealed class ConfigService
             }
             config.Settings ??= new AppSettings();
             config.Settings.AppIconStyle = GlobalIconStyles.Normalize(config.Settings.AppIconStyle);
+            config.Settings.DockEdge = DockEdges.Normalize(config.Settings.DockEdge);
+            config.Settings.GlassOpacity = Math.Clamp(
+                config.Settings.GlassOpacity is <= 0 or double.NaN ? 0.72 : config.Settings.GlassOpacity,
+                0.25,
+                0.95);
+            if (string.IsNullOrWhiteSpace(config.Settings.UpdateRepo))
+            {
+                config.Settings.UpdateRepo = "kobalint/BG3ModdingDashboard";
+            }
             config.Sections ??= new List<SectionConfig>();
             config.Cards ??= new List<CardConfig>();
             foreach (var card in config.Cards)
@@ -341,6 +350,79 @@ public sealed class ConfigService
             var card = config.Cards.FirstOrDefault(c => c.Id == cardId)
                 ?? throw new KeyNotFoundException($"A megadott gomb nem található: {cardId}");
             card.IconMode = IconModes.Normalize(iconMode);
+            Save(config);
+        }
+    }
+
+    public void UpdateWindowBounds(
+        DashboardConfig config,
+        double left,
+        double top,
+        double width,
+        double height,
+        bool maximized)
+    {
+        lock (_lock)
+        {
+            if (!double.IsNaN(left) && !double.IsInfinity(left)) config.Settings.WindowLeft = Math.Round(left, 1);
+            if (!double.IsNaN(top) && !double.IsInfinity(top)) config.Settings.WindowTop = Math.Round(top, 1);
+            if (!double.IsNaN(width) && width > 100) config.Settings.WindowWidth = Math.Round(width, 1);
+            if (!double.IsNaN(height) && height > 100) config.Settings.WindowHeight = Math.Round(height, 1);
+            config.Settings.WindowMaximized = maximized;
+            Save(config);
+        }
+    }
+
+    public void UpdateDockState(
+        DashboardConfig config,
+        bool dockMode,
+        string dockEdge,
+        double? dockLeft,
+        double? dockTop)
+    {
+        lock (_lock)
+        {
+            config.Settings.DockMode = dockMode;
+            config.Settings.DockEdge = DockEdges.Normalize(dockEdge);
+            if (dockLeft.HasValue && !double.IsNaN(dockLeft.Value) && !double.IsInfinity(dockLeft.Value))
+            {
+                config.Settings.DockLeft = Math.Round(dockLeft.Value, 1);
+            }
+            if (dockTop.HasValue && !double.IsNaN(dockTop.Value) && !double.IsInfinity(dockTop.Value))
+            {
+                config.Settings.DockTop = Math.Round(dockTop.Value, 1);
+            }
+            Save(config);
+        }
+    }
+
+    public void UpdateAlwaysOnTop(DashboardConfig config, bool alwaysOnTop)
+    {
+        lock (_lock)
+        {
+            config.Settings.AlwaysOnTop = alwaysOnTop;
+            Save(config);
+        }
+    }
+
+    public void UpdateGlassTheme(DashboardConfig config, bool glassTheme, double? opacity = null)
+    {
+        lock (_lock)
+        {
+            config.Settings.GlassTheme = glassTheme;
+            if (opacity.HasValue)
+            {
+                config.Settings.GlassOpacity = Math.Clamp(opacity.Value, 0.25, 0.95);
+            }
+            Save(config);
+        }
+    }
+
+    public void UpdateAutoUpdateOnStartup(DashboardConfig config, bool enabled)
+    {
+        lock (_lock)
+        {
+            config.Settings.AutoUpdateOnStartup = enabled;
             Save(config);
         }
     }

@@ -60,9 +60,12 @@ internal static class Program
             TestShellDropHelper(tempDir.FullName);
             TestAppIconExtractionAndTheming(tempDir.FullName);
             TestCompactModeAndIconSettingsPersistence(tempDir.FullName);
+            TestUpdateServiceParsingAndVersions();
+            TestScreenBoundsAndEdgeSnapping();
+            TestDockAndGlassSettingsPersistence(tempDir.FullName);
             TestWpfXamlInstantiation(tempDir.FullName);
 
-            Console.WriteLine("ALL 9 TEST SUITES PASSED.");
+            Console.WriteLine("ALL 12 TEST SUITES PASSED.");
             return 0;
         }
         finally
@@ -370,57 +373,148 @@ internal static class Program
         Console.WriteLine("PASS: TestCompactModeAndIconSettingsPersistence");
     }
 
+    private static void TestUpdateServiceParsingAndVersions()
+    {
+        Assert(UpdateService.TryParseSemVer("v1.2.3", out var v123) && v123 == new Version(1, 2, 3), "SemVer v1.2.3 parse failed");
+        Assert(UpdateService.TryParseSemVer("V2.0-beta.1", out var v200) && v200 == new Version(2, 0, 0), "SemVer prerelease parse failed");
+        Assert(!UpdateService.TryParseSemVer("not-a-version", out _), "Invalid SemVer should fail");
+
+        var newerJson = """
+        {
+          "tag_name": "v9.9.0",
+          "html_url": "https://github.com/kobalint/BG3ModdingDashboard/releases/tag/v9.9.0",
+          "body": "Test release",
+          "assets": [
+            {
+              "name": "BG3ModdingDashboard.exe",
+              "browser_download_url": "https://github.com/kobalint/BG3ModdingDashboard/releases/download/v9.9.0/BG3ModdingDashboard.exe"
+            }
+          ]
+        }
+        """;
+        var resNewer = UpdateService.ParseLatestReleaseJson(newerJson, new Version(1, 1, 0));
+        Assert(resNewer.IsUpdateAvailable, "Newer v9.9.0 release should mark update available");
+        Assert(resNewer.LatestVersion == new Version(9, 9, 0), "LatestVersion mismatch");
+        Assert(resNewer.DownloadUrl is not null && resNewer.DownloadUrl.EndsWith("BG3ModdingDashboard.exe", StringComparison.Ordinal), "DownloadUrl mismatch");
+
+        var sameJson = newerJson.Replace("v9.9.0", "v1.1.0");
+        var resSame = UpdateService.ParseLatestReleaseJson(sameJson, new Version(1, 1, 0));
+        Assert(!resSame.IsUpdateAvailable, "Same version should not trigger update");
+
+        Console.WriteLine("PASS: TestUpdateServiceParsingAndVersions");
+    }
+
+    private static void TestScreenBoundsAndEdgeSnapping()
+    {
+        var workArea = new Rect(0, 0, 1920, 1040);
+
+        var leftSnap = ScreenBoundsHelper.DetectEdgeSnap(new Rect(10, 300, 70, 500), workArea, threshold: 24);
+        Assert(leftSnap.Edge == DockEdges.Left && Math.Abs(leftSnap.Left - 6) < 0.1, "Left edge snap failed");
+
+        var rightSnap = ScreenBoundsHelper.DetectEdgeSnap(new Rect(1840, 300, 70, 500), workArea, threshold: 24);
+        Assert(rightSnap.Edge == DockEdges.Right, "Right edge snap failed");
+
+        var topSnap = ScreenBoundsHelper.DetectEdgeSnap(new Rect(500, 12, 600, 68), workArea, threshold: 24);
+        Assert(topSnap.Edge == DockEdges.Top && Math.Abs(topSnap.Top - 6) < 0.1, "Top edge snap failed");
+
+        var bottomSnap = ScreenBoundsHelper.DetectEdgeSnap(new Rect(500, 962, 600, 68), workArea, threshold: 24);
+        Assert(bottomSnap.Edge == DockEdges.Bottom, "Bottom edge snap failed");
+
+        var free = ScreenBoundsHelper.DetectEdgeSnap(new Rect(500, 350, 600, 68), workArea, threshold: 24);
+        Assert(free.Edge == DockEdges.None && Math.Abs(free.Left - 500) < 0.1 && Math.Abs(free.Top - 350) < 0.1, "Free position should not snap");
+
+        var clamped = ScreenBoundsHelper.ClampPositionToVisibleArea(5000, -400, 800, 600, workArea, workArea);
+        Assert(clamped.X <= workArea.Right && clamped.Y >= workArea.Top, "Off-screen coordinates must clamp back into visible screen");
+
+        Console.WriteLine("PASS: TestScreenBoundsAndEdgeSnapping");
+    }
+
+    private static void TestDockAndGlassSettingsPersistence(string root)
+    {
+        var cfgPath = Path.Combine(root, "dock_glass_config.json");
+        var store = new ConfigService(cfgPath);
+        var cfg = store.Load();
+
+        Assert(!cfg.Settings.DockMode && cfg.Settings.DockEdge == DockEdges.None, "Default dock settings mismatch");
+        Assert(!cfg.Settings.GlassTheme && cfg.Settings.AutoUpdateOnStartup, "Default glass/autoupdate settings mismatch");
+
+        store.UpdateWindowBounds(cfg, 140, 95, 1180, 760, false);
+        store.UpdateDockState(cfg, true, DockEdges.Right, 1842, 220);
+        store.UpdateAlwaysOnTop(cfg, true);
+        store.UpdateGlassTheme(cfg, true, 0.55);
+        store.UpdateAutoUpdateOnStartup(cfg, false);
+
+        var reloaded = store.Load();
+        Assert(reloaded.Settings.WindowLeft == 140 && reloaded.Settings.WindowTop == 95, "Window position did not persist");
+        Assert(reloaded.Settings.WindowWidth == 1180 && reloaded.Settings.WindowHeight == 760, "Window size did not persist");
+        Assert(reloaded.Settings.DockMode && reloaded.Settings.DockEdge == DockEdges.Right, "Dock state did not persist");
+        Assert(reloaded.Settings.DockLeft == 1842 && reloaded.Settings.DockTop == 220, "Dock coordinates did not persist");
+        Assert(reloaded.Settings.AlwaysOnTop, "AlwaysOnTop did not persist");
+        Assert(reloaded.Settings.GlassTheme && Math.Abs(reloaded.Settings.GlassOpacity - 0.55) < 0.01, "GlassTheme/Opacity did not persist");
+        Assert(!reloaded.Settings.AutoUpdateOnStartup, "AutoUpdateOnStartup did not persist");
+
+        Console.WriteLine("PASS: TestDockAndGlassSettingsPersistence");
+    }
+
     private static void TestWpfXamlInstantiation(string root)
     {
-        var baseCfgPath = Path.Combine(AppContext.BaseDirectory, "dashboard_config.json");
-        var cfgExisted = File.Exists(baseCfgPath);
-
-        try
+        var cfgPath = Path.Combine(root, "wpf_smoke_config.json");
+        var app = Application.Current ?? new Application();
+        app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary
         {
-            var app = Application.Current ?? new Application();
-            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary
-            {
-                Source = new Uri(
-                    "pack://application:,,,/BG3ModdingDashboard;component/Theme/DarkRpgTheme.xaml",
-                    UriKind.Absolute),
-            });
+            Source = new Uri(
+                "pack://application:,,,/BG3ModdingDashboard;component/Theme/DarkRpgTheme.xaml",
+                UriKind.Absolute),
+        });
 
-            // Normal mode instantiation
-            var store = new ConfigService(baseCfgPath);
-            var cfg = store.Load();
-            cfg.Settings.CompactMode = false;
-            cfg.Settings.AppIconStyle = GlobalIconStyles.PerCard;
-            store.Save(cfg);
+        var store = new ConfigService(cfgPath);
+        var cfg = store.Load();
 
-            var mainWindow = new MainWindow();
-            mainWindow.Close();
+        // 1. Normal mode
+        cfg.Settings.CompactMode = false;
+        cfg.Settings.DockMode = false;
+        cfg.Settings.GlassTheme = false;
+        cfg.Settings.AppIconStyle = GlobalIconStyles.PerCard;
+        store.Save(cfg);
+        var normalWin = new MainWindow(cfgPath, enableUpdateCheck: false);
+        normalWin.Close();
 
-            // Compact + Themed mode instantiation
-            cfg.Settings.CompactMode = true;
-            cfg.Settings.AppIconStyle = GlobalIconStyles.Themed;
-            store.Save(cfg);
+        // 2. Compact + Glass + Themed mode
+        cfg.Settings.CompactMode = true;
+        cfg.Settings.DockMode = false;
+        cfg.Settings.GlassTheme = true;
+        cfg.Settings.GlassOpacity = 0.65;
+        cfg.Settings.AppIconStyle = GlobalIconStyles.Themed;
+        store.Save(cfg);
+        var compactGlassWin = new MainWindow(cfgPath, enableUpdateCheck: false);
+        compactGlassWin.Close();
 
-            var compactWindow = new MainWindow();
-            compactWindow.Close();
+        // 3. RocketDock Horizontal (Top) + Glass mode
+        cfg.Settings.DockMode = true;
+        cfg.Settings.DockEdge = DockEdges.Top;
+        cfg.Settings.GlassTheme = true;
+        store.Save(cfg);
+        var dockHorizWin = new MainWindow(cfgPath, enableUpdateCheck: false);
+        dockHorizWin.Close();
 
-            var seed = ConfigService.CreateDefaultConfig();
-            var newDialog = new CardEditorDialog(seed.Sections);
-            newDialog.Close();
+        // 4. RocketDock Vertical (Right) mode
+        cfg.Settings.DockMode = true;
+        cfg.Settings.DockEdge = DockEdges.Right;
+        cfg.Settings.AlwaysOnTop = true;
+        store.Save(cfg);
+        var dockVertWin = new MainWindow(cfgPath, enableUpdateCheck: false);
+        dockVertWin.Close();
 
-            var bg3Split = seed.Cards.First(c => c.Type == CardTypes.SplitApp);
-            bg3Split.IconMode = IconModes.AppThemed;
-            var editDialog = new CardEditorDialog(seed.Sections, bg3Split);
-            editDialog.Close();
+        var seed = ConfigService.CreateDefaultConfig();
+        var newDialog = new CardEditorDialog(seed.Sections);
+        newDialog.Close();
 
-            Console.WriteLine("PASS: TestWpfXamlInstantiation");
-        }
-        finally
-        {
-            if (!cfgExisted && File.Exists(baseCfgPath))
-            {
-                File.Delete(baseCfgPath);
-            }
-        }
+        var bg3Split = seed.Cards.First(c => c.Type == CardTypes.SplitApp);
+        bg3Split.IconMode = IconModes.AppThemed;
+        var editDialog = new CardEditorDialog(seed.Sections, bg3Split);
+        editDialog.Close();
+
+        Console.WriteLine("PASS: TestWpfXamlInstantiation");
     }
 }

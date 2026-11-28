@@ -51,6 +51,26 @@ public static class GlobalIconStyles
     };
 }
 
+public static class DockEdges
+{
+    public const string None = "none";
+    public const string Top = "top";
+    public const string Bottom = "bottom";
+    public const string Left = "left";
+    public const string Right = "right";
+
+    public static string Normalize(string? edge) => edge?.Trim().ToLowerInvariant() switch
+    {
+        Top => Top,
+        Bottom => Bottom,
+        Left => Left,
+        Right => Right,
+        _ => None,
+    };
+
+    public static bool IsVertical(string? edge) => Normalize(edge) is Left or Right;
+}
+
 public sealed class DashboardConfig
 {
     [JsonPropertyName("version")]
@@ -82,6 +102,48 @@ public sealed class AppSettings
 
     [JsonPropertyName("appIconStyle")]
     public string AppIconStyle { get; set; } = GlobalIconStyles.PerCard;
+
+    [JsonPropertyName("windowLeft")]
+    public double? WindowLeft { get; set; }
+
+    [JsonPropertyName("windowTop")]
+    public double? WindowTop { get; set; }
+
+    [JsonPropertyName("windowWidth")]
+    public double? WindowWidth { get; set; }
+
+    [JsonPropertyName("windowHeight")]
+    public double? WindowHeight { get; set; }
+
+    [JsonPropertyName("windowMaximized")]
+    public bool WindowMaximized { get; set; }
+
+    [JsonPropertyName("dockMode")]
+    public bool DockMode { get; set; }
+
+    [JsonPropertyName("dockEdge")]
+    public string DockEdge { get; set; } = DockEdges.None;
+
+    [JsonPropertyName("dockLeft")]
+    public double? DockLeft { get; set; }
+
+    [JsonPropertyName("dockTop")]
+    public double? DockTop { get; set; }
+
+    [JsonPropertyName("alwaysOnTop")]
+    public bool AlwaysOnTop { get; set; }
+
+    [JsonPropertyName("glassTheme")]
+    public bool GlassTheme { get; set; }
+
+    [JsonPropertyName("glassOpacity")]
+    public double GlassOpacity { get; set; } = 0.72;
+
+    [JsonPropertyName("autoUpdateOnStartup")]
+    public bool AutoUpdateOnStartup { get; set; } = true;
+
+    [JsonPropertyName("updateRepo")]
+    public string UpdateRepo { get; set; } = "kobalint/BG3ModdingDashboard";
 }
 
 public sealed class SectionConfig

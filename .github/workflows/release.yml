@@ -1,0 +1,36 @@
+name: Build and Release BG3ModdingDashboard
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run automated test suite
+        run: dotnet run --project Tests\BG3ModdingDashboard.Tests.csproj
+
+      - name: Publish single-file win-x64 EXE
+        run: dotnet publish BG3ModdingDashboard.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
+
+      - name: Upload Release Asset
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: publish/BG3ModdingDashboard.exe
+          generate_release_notes: true

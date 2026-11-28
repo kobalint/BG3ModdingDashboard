@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
@@ -20,23 +22,35 @@ public partial class MainWindow : Window
     private const double CompactTileWidth = 102;
     private const double CompactTileHeight = 104;
 
-    private readonly ConfigService _configService = new();
+    private readonly ConfigService _configService;
     private readonly LauncherService _launcherService = new();
+    private readonly bool _enableUpdateCheck;
     private readonly DispatcherTimer _notesSaveTimer;
+    private readonly DispatcherTimer _boundsSaveTimer;
 
     private DashboardConfig _config = new();
     private string _searchQuery = string.Empty;
     private string? _editingTodoId;
     private bool _notesDirty;
     private bool _suppressNotesEvent;
+    private bool _suppressBoundsPersistence;
+    private bool _isCustomMaximized;
+    private Rect _restoreNormalBounds = new(100, 100, 1360, 840);
+    private bool _updateCheckTriggered;
 
     private Point _dragStartPoint;
     private string? _dragCandidateCardId;
 
-    public MainWindow()
+    public MainWindow() : this(null, true)
+    {
+    }
+
+    internal MainWindow(string? customConfigPath, bool enableUpdateCheck)
     {
         InitializeComponent();
-        NativeWindowHelper.EnableDarkTitleBar(this);
+
+        _configService = new ConfigService(customConfigPath);
+        _enableUpdateCheck = enableUpdateCheck;
 
         _notesSaveTimer = new DispatcherTimer
         {
@@ -48,8 +62,26 @@ public partial class MainWindow : Window
             FlushNotesSave();
         };
 
+        _boundsSaveTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(450),
+        };
+        _boundsSaveTimer.Tick += (_, _) =>
+        {
+            _boundsSaveTimer.Stop();
+            PersistCurrentWindowPosition();
+        };
+
+        VersionBadgeText.Text = UpdateService.GetCurrentVersionText();
         PreviewKeyDown += OnWindowPreviewKeyDown;
-        Closing += (_, _) => FlushNotesSave();
+        Loaded += OnWindowLoaded;
+        Closing += (_, _) =>
+        {
+            _notesSaveTimer.Stop();
+            _boundsSaveTimer.Stop();
+            FlushNotesSave();
+            PersistCurrentWindowPosition();
+        };
 
         LoadAndRender();
     }
@@ -57,9 +89,14 @@ public partial class MainWindow : Window
     private void LoadAndRender()
     {
         _config = _configService.Load();
+        Topmost = _config.Settings.AlwaysOnTop;
+
+        ApplyStartupLayoutAndPosition();
+        ApplyVisualThemeState();
         ApplyNotesDrawerVisibility();
         ApplyCompactModeState();
         ApplyIconStyleButtonState();
+        UpdateUpdateButtonMenu();
         UpdateTopbarCounts();
         RenderSections();
         RenderTodos();
@@ -69,6 +106,141 @@ public partial class MainWindow : Window
         _suppressNotesEvent = false;
         _notesDirty = false;
         SetNotesStatus("Mentve ✓", "SuccessBrush", "SuccessSoftBrush");
+    }
+
+    private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        // Re-apply monitor-aware position now that HWND and DPI are initialized.
+        if (_config.Settings.DockMode)
+        {
+            PositionRocketDockWindow(persist: false);
+        }
+        else if (_config.Settings.WindowMaximized && !_isCustomMaximized)
+        {
+            ApplyCustomMaximize();
+        }
+
+        if (_enableUpdateCheck && _config.Settings.AutoUpdateOnStartup && !_updateCheckTriggered)
+        {
+            _updateCheckTriggered = true;
+            await CheckAndMaybeApplyUpdateAsync(manualTrigger: false);
+        }
+    }
+
+    private void ApplyStartupLayoutAndPosition()
+    {
+        _suppressBoundsPersistence = true;
+        try
+        {
+            var virtualScreen = ScreenBoundsHelper.GetVirtualScreenDip();
+            var workArea = SystemParameters.WorkArea;
+
+            var normalW = _config.Settings.WindowWidth is > 380 ? _config.Settings.WindowWidth.Value : 1360;
+            var normalH = _config.Settings.WindowHeight is > 320 ? _config.Settings.WindowHeight.Value : 840;
+            var normalLeft = _config.Settings.WindowLeft ?? workArea.Left + Math.Max(0, (workArea.Width - normalW) / 2.0);
+            var normalTop = _config.Settings.WindowTop ?? workArea.Top + Math.Max(0, (workArea.Height - normalH) / 2.0);
+            var clampedNormal = ScreenBoundsHelper.ClampPositionToVisibleArea(
+                normalLeft, normalTop, normalW, normalH, virtualScreen, workArea);
+            _restoreNormalBounds = new Rect(clampedNormal.X, clampedNormal.Y, normalW, normalH);
+
+            if (_config.Settings.DockMode)
+            {
+                SwitchToDockVisuals(persist: false);
+            }
+            else
+            {
+                WindowShellBorder.Visibility = Visibility.Visible;
+                RocketDockRoot.Visibility = Visibility.Collapsed;
+                SizeToContent = SizeToContent.Manual;
+                MinWidth = 420;
+                MinHeight = 360;
+
+                if (_config.Settings.WindowMaximized)
+                {
+                    Left = workArea.Left;
+                    Top = workArea.Top;
+                    Width = workArea.Width;
+                    Height = workArea.Height;
+                    _isCustomMaximized = true;
+                    MaxRestoreGlyph.Text = "❐";
+                    WindowShellBorder.CornerRadius = new CornerRadius(0);
+                    ResizeHandlesLayer.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    Left = clampedNormal.X;
+                    Top = clampedNormal.Y;
+                    Width = normalW;
+                    Height = normalH;
+                    _isCustomMaximized = false;
+                    MaxRestoreGlyph.Text = "▢";
+                    WindowShellBorder.CornerRadius = new CornerRadius(12);
+                    ResizeHandlesLayer.Visibility = Visibility.Visible;
+                }
+            }
+        }
+        finally
+        {
+            _suppressBoundsPersistence = false;
+        }
+    }
+
+    private void ApplyVisualThemeState()
+    {
+        var glass = _config.Settings.GlassTheme;
+        var opacity = Math.Clamp(_config.Settings.GlassOpacity, 0.25, 0.95);
+        var alpha = (byte)Math.Round(opacity * 255);
+
+        if (glass)
+        {
+            WindowShellBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 12, 16, 26));
+            WindowShellBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(100, 255, 255, 255));
+            TopbarBorder.Background = new SolidColorBrush(Color.FromArgb((byte)Math.Min(255, alpha + 22), 14, 18, 28));
+            NotesDrawer.Background = new SolidColorBrush(Color.FromArgb((byte)Math.Min(255, alpha + 16), 16, 20, 32));
+            RocketDockShell.Background = new SolidColorBrush(Color.FromArgb(alpha, 14, 18, 28));
+            RocketDockShell.BorderBrush = new SolidColorBrush(Color.FromArgb(120, 255, 255, 255));
+        }
+        else
+        {
+            WindowShellBorder.Background = new LinearGradientBrush(
+                new GradientStopCollection
+                {
+                    new(Color.FromRgb(0x12, 0x14, 0x1E), 0),
+                    new(Color.FromRgb(0x0B, 0x0D, 0x13), 0.45),
+                    new(Color.FromRgb(0x0E, 0x12, 0x1D), 1),
+                },
+                new Point(0, 0),
+                new Point(1, 1));
+            WindowShellBorder.BorderBrush = (Brush)FindResource("BorderStrongBrush");
+            TopbarBorder.Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x0E, 0x11, 0x1A));
+            NotesDrawer.Background = (Brush)FindResource("BgElevatedBrush");
+            RocketDockShell.Background = new SolidColorBrush(Color.FromArgb(0xEC, 0x12, 0x16, 0x22));
+            RocketDockShell.BorderBrush = new SolidColorBrush(Color.FromArgb(0x68, 0xD4, 0xA8, 0x53));
+        }
+
+        // Highlight active glass & dock & topmost toggles
+        void StyleToggle(Button btn, bool active)
+        {
+            btn.BorderBrush = active ? (Brush)FindResource("GoldAccentBrush") : (Brush)FindResource("BorderSubtleBrush");
+            btn.Background = active ? (Brush)FindResource("GoldSoftBrush") : new SolidColorBrush(Color.FromArgb(13, 255, 255, 255));
+            btn.Foreground = active ? (Brush)FindResource("GoldBrightBrush") : (Brush)FindResource("TextSecondaryBrush");
+        }
+
+        StyleToggle(GlassThemeButton, glass);
+        StyleToggle(DockModeButton, _config.Settings.DockMode);
+        StyleToggle(DockGlassBtn, glass);
+
+        var pinBrush = _config.Settings.AlwaysOnTop
+            ? (Brush)FindResource("GoldBrightBrush")
+            : (Brush)FindResource("TextMutedBrush");
+        TopmostPinButton.Foreground = pinBrush;
+        TopmostPinButton.Background = _config.Settings.AlwaysOnTop
+            ? (Brush)FindResource("GoldSoftBrush")
+            : Brushes.Transparent;
+        DockTopmostBtn.Foreground = pinBrush;
+        DockTopmostBtn.Background = _config.Settings.AlwaysOnTop
+            ? (Brush)FindResource("GoldSoftBrush")
+            : Brushes.Transparent;
     }
 
     private void ApplyNotesDrawerVisibility()
@@ -85,7 +257,10 @@ public partial class MainWindow : Window
             ? (Brush)FindResource("GoldBrightBrush")
             : (Brush)FindResource("TextSecondaryBrush");
 
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(RenderSections));
+        if (!_config.Settings.DockMode)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(RenderSections));
+        }
     }
 
     private void ApplyCompactModeState()
@@ -138,19 +313,808 @@ public partial class MainWindow : Window
         TodoOpenCountText.Text = openTodoCount.ToString();
     }
 
+    private void UpdateUpdateButtonMenu()
+    {
+        var menu = new ContextMenu { Style = (Style)FindResource("DarkContextMenuStyle") };
+        var itemStyle = (Style)FindResource("DarkMenuItemStyle");
+
+        var checkItem = new MenuItem { Header = "Frissítés ellenőrzése most", Style = itemStyle };
+        checkItem.Click += async (_, _) => await CheckAndMaybeApplyUpdateAsync(manualTrigger: true);
+        menu.Items.Add(checkItem);
+
+        var autoPrefix = _config.Settings.AutoUpdateOnStartup ? "✓ " : "   ";
+        var autoItem = new MenuItem { Header = autoPrefix + "Automatikus frissítés induláskor", Style = itemStyle };
+        autoItem.Click += (_, _) =>
+        {
+            _configService.UpdateAutoUpdateOnStartup(_config, !_config.Settings.AutoUpdateOnStartup);
+            UpdateUpdateButtonMenu();
+            ShowToast(
+                _config.Settings.AutoUpdateOnStartup
+                    ? "Induláskori automatikus frissítés bekapcsolva."
+                    : "Induláskori automatikus frissítés kikapcsolva.",
+                ToastKind.Info,
+                2600);
+        };
+        menu.Items.Add(autoItem);
+
+        UpdateCheckButton.ContextMenu = menu;
+    }
+
+    // Window Position & Custom Frameless Chrome
+    private void OnWindowLocationChanged(object? sender, EventArgs e)
+    {
+        if (_suppressBoundsPersistence || WindowState == WindowState.Minimized) return;
+        _boundsSaveTimer.Stop();
+        _boundsSaveTimer.Start();
+    }
+
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
     {
         var w = e.NewSize.Width;
-        var narrow = w < 900;
+        var narrow = w < 960;
         var veryNarrow = w < 620;
 
         BrandSubtitle.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-        SearchBoxContainer.Width = veryNarrow ? Math.Max(150, w - 56) : narrow ? 210 : 280;
-        LaunchAllLabelText.Text = narrow ? "Indítás" : "Minden eszköz indítása";
+        SearchBoxContainer.Width = veryNarrow ? Math.Max(140, w - 70) : narrow ? 190 : 240;
+        LaunchAllLabelText.Text = narrow ? "Indítás" : "Minden indítása";
         ToggleNotesLabelText.Text = narrow ? "TODO" : "Jegyzetek & TODO";
-        NotesDrawer.Width = w < 860 ? 290 : 370;
+        NotesDrawer.Width = w < 860 ? 285 : 360;
+
+        if (!_suppressBoundsPersistence && !_config.Settings.DockMode && !_isCustomMaximized)
+        {
+            _boundsSaveTimer.Stop();
+            _boundsSaveTimer.Start();
+        }
     }
 
+    private void PersistCurrentWindowPosition()
+    {
+        if (_suppressBoundsPersistence || WindowState == WindowState.Minimized) return;
+
+        if (_config.Settings.DockMode)
+        {
+            _configService.UpdateDockState(_config, true, _config.Settings.DockEdge, Left, Top);
+        }
+        else if (_isCustomMaximized)
+        {
+            _configService.UpdateWindowBounds(
+                _config,
+                _restoreNormalBounds.Left,
+                _restoreNormalBounds.Top,
+                _restoreNormalBounds.Width,
+                _restoreNormalBounds.Height,
+                maximized: true);
+        }
+        else if (Width > 100 && Height > 100)
+        {
+            _restoreNormalBounds = new Rect(Left, Top, Width, Height);
+            _configService.UpdateWindowBounds(_config, Left, Top, Width, Height, maximized: false);
+        }
+    }
+
+    private void OnTopbarMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (IsInsideInteractiveTopbarControl(e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
+        if (e.ClickCount == 2)
+        {
+            OnMaximizeRestoreClick(sender, e);
+            return;
+        }
+
+        if (e.LeftButton == MouseButtonState.Pressed)
+        {
+            if (_isCustomMaximized)
+            {
+                var cursorRatio = e.GetPosition(this).X / Math.Max(1, ActualWidth);
+                RestoreFromCustomMaximize();
+                var mouseScreen = PointToScreen(e.GetPosition(this));
+                var dpi = VisualTreeHelper.GetDpi(this);
+                var sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+                Left = mouseScreen.X / sx - Width * cursorRatio;
+                Top = Math.Max(0, mouseScreen.Y / sx - 20);
+            }
+
+            try
+            {
+                DragMove();
+                PersistCurrentWindowPosition();
+            }
+            catch
+            {
+                // Ignore if mouse button released before DragMove started.
+            }
+        }
+    }
+
+    private static bool IsInsideInteractiveTopbarControl(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is Button or TextBox) return true;
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
+    private void OnMinimizeWindowClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void OnMaximizeRestoreClick(object sender, RoutedEventArgs e)
+    {
+        if (_config.Settings.DockMode) return;
+        if (_isCustomMaximized)
+        {
+            RestoreFromCustomMaximize();
+        }
+        else
+        {
+            ApplyCustomMaximize();
+        }
+        PersistCurrentWindowPosition();
+    }
+
+    private void ApplyCustomMaximize()
+    {
+        if (!_isCustomMaximized && Width > 100 && Height > 100)
+        {
+            _restoreNormalBounds = new Rect(Left, Top, Width, Height);
+        }
+
+        _suppressBoundsPersistence = true;
+        try
+        {
+            var workArea = ScreenBoundsHelper.GetMonitorWorkAreaDip(this);
+            Left = workArea.Left;
+            Top = workArea.Top;
+            Width = workArea.Width;
+            Height = workArea.Height;
+            _isCustomMaximized = true;
+            MaxRestoreGlyph.Text = "❐";
+            WindowShellBorder.CornerRadius = new CornerRadius(0);
+            ResizeHandlesLayer.Visibility = Visibility.Collapsed;
+        }
+        finally
+        {
+            _suppressBoundsPersistence = false;
+        }
+    }
+
+    private void RestoreFromCustomMaximize()
+    {
+        _suppressBoundsPersistence = true;
+        try
+        {
+            Left = _restoreNormalBounds.Left;
+            Top = _restoreNormalBounds.Top;
+            Width = Math.Max(MinWidth, _restoreNormalBounds.Width);
+            Height = Math.Max(MinHeight, _restoreNormalBounds.Height);
+            _isCustomMaximized = false;
+            MaxRestoreGlyph.Text = "▢";
+            WindowShellBorder.CornerRadius = new CornerRadius(12);
+            ResizeHandlesLayer.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            _suppressBoundsPersistence = false;
+        }
+    }
+
+    private void OnCloseWindowClick(object sender, RoutedEventArgs e) => Close();
+
+    private void OnResizeThumbDragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (_config.Settings.DockMode || _isCustomMaximized || sender is not Thumb thumb) return;
+        var edge = thumb.Tag as string ?? string.Empty;
+
+        var newLeft = Left;
+        var newTop = Top;
+        var newWidth = Width;
+        var newHeight = Height;
+
+        if (edge.Contains("Right", StringComparison.Ordinal))
+        {
+            newWidth = Math.Max(MinWidth, Width + e.HorizontalChange);
+        }
+        if (edge.Contains("Bottom", StringComparison.Ordinal))
+        {
+            newHeight = Math.Max(MinHeight, Height + e.VerticalChange);
+        }
+        if (edge.Contains("Left", StringComparison.Ordinal))
+        {
+            var candidateWidth = Math.Max(MinWidth, Width - e.HorizontalChange);
+            newLeft += Width - candidateWidth;
+            newWidth = candidateWidth;
+        }
+        if (edge.Contains("Top", StringComparison.Ordinal))
+        {
+            var candidateHeight = Math.Max(MinHeight, Height - e.VerticalChange);
+            newTop += Height - candidateHeight;
+            newHeight = candidateHeight;
+        }
+
+        Left = newLeft;
+        Top = newTop;
+        Width = newWidth;
+        Height = newHeight;
+    }
+
+    // RocketDock Mode & Edge Snapping
+    private void OnToggleDockModeClick(object sender, RoutedEventArgs e)
+    {
+        if (_config.Settings.DockMode)
+        {
+            SwitchToNormalDashboard();
+        }
+        else
+        {
+            SwitchToDockVisuals(persist: true);
+        }
+    }
+
+    private void SwitchToDockVisuals(bool persist)
+    {
+        if (!_config.Settings.DockMode && !_isCustomMaximized && Width > 100 && Height > 100)
+        {
+            _restoreNormalBounds = new Rect(Left, Top, Width, Height);
+            if (persist)
+            {
+                _configService.UpdateWindowBounds(_config, Left, Top, Width, Height, maximized: false);
+            }
+        }
+
+        _suppressBoundsPersistence = true;
+        try
+        {
+            _isCustomMaximized = false;
+            WindowShellBorder.Visibility = Visibility.Collapsed;
+            ResizeHandlesLayer.Visibility = Visibility.Collapsed;
+            RocketDockRoot.Visibility = Visibility.Visible;
+
+            MinWidth = 64;
+            MinHeight = 64;
+            SizeToContent = SizeToContent.WidthAndHeight;
+
+            _config.Settings.DockMode = true;
+            ApplyVisualThemeState();
+            RenderRocketDock();
+            UpdateLayout();
+            PositionRocketDockWindow(persist);
+        }
+        finally
+        {
+            _suppressBoundsPersistence = false;
+        }
+    }
+
+    private void SwitchToNormalDashboard()
+    {
+        _suppressBoundsPersistence = true;
+        try
+        {
+            _config.Settings.DockMode = false;
+            _configService.UpdateDockState(
+                _config,
+                dockMode: false,
+                _config.Settings.DockEdge,
+                Left,
+                Top);
+
+            RocketDockRoot.Visibility = Visibility.Collapsed;
+            WindowShellBorder.Visibility = Visibility.Visible;
+            SizeToContent = SizeToContent.Manual;
+            MinWidth = 420;
+            MinHeight = 360;
+
+            var virtualScreen = ScreenBoundsHelper.GetVirtualScreenDip();
+            var workArea = ScreenBoundsHelper.GetMonitorWorkAreaDip(this);
+            var clamped = ScreenBoundsHelper.ClampPositionToVisibleArea(
+                _restoreNormalBounds.Left,
+                _restoreNormalBounds.Top,
+                _restoreNormalBounds.Width,
+                _restoreNormalBounds.Height,
+                virtualScreen,
+                workArea);
+
+            Left = clamped.X;
+            Top = clamped.Y;
+            Width = Math.Max(MinWidth, _restoreNormalBounds.Width);
+            Height = Math.Max(MinHeight, _restoreNormalBounds.Height);
+            WindowShellBorder.CornerRadius = new CornerRadius(12);
+            ResizeHandlesLayer.Visibility = Visibility.Visible;
+
+            ApplyVisualThemeState();
+            RenderSections();
+        }
+        finally
+        {
+            _suppressBoundsPersistence = false;
+        }
+    }
+
+    private void PositionRocketDockWindow(bool persist)
+    {
+        _suppressBoundsPersistence = true;
+        try
+        {
+            UpdateLayout();
+            var workArea = ScreenBoundsHelper.GetMonitorWorkAreaDip(this);
+            var dockW = Math.Max(64, ActualWidth > 0 ? ActualWidth : RocketDockShell.DesiredSize.Width);
+            var dockH = Math.Max(64, ActualHeight > 0 ? ActualHeight : RocketDockShell.DesiredSize.Height);
+
+            var pos = ScreenBoundsHelper.ComputeDockedPosition(
+                _config.Settings.DockEdge,
+                dockW,
+                dockH,
+                workArea,
+                _config.Settings.DockLeft,
+                _config.Settings.DockTop);
+
+            Left = pos.X;
+            Top = pos.Y;
+
+            if (persist)
+            {
+                _configService.UpdateDockState(_config, true, _config.Settings.DockEdge, Left, Top);
+            }
+        }
+        finally
+        {
+            _suppressBoundsPersistence = false;
+        }
+    }
+
+    private void RenderRocketDock()
+    {
+        var edge = DockEdges.Normalize(_config.Settings.DockEdge);
+        var isVertical = DockEdges.IsVertical(edge);
+        var workArea = ScreenBoundsHelper.GetMonitorWorkAreaDip(this);
+
+        RocketDockContainer.Orientation = isVertical ? Orientation.Vertical : Orientation.Horizontal;
+        RocketDockItemsHost.Orientation = isVertical ? Orientation.Vertical : Orientation.Horizontal;
+        DockUtilitiesHost.Orientation = isVertical ? Orientation.Vertical : Orientation.Horizontal;
+
+        if (isVertical)
+        {
+            DockGripPath.Width = 20;
+            DockGripPath.Height = 12;
+            DockDivider.Width = 34;
+            DockDivider.Height = 1;
+            DockDivider.Margin = new Thickness(2, 6, 2, 6);
+            RocketDockScroll.MaxWidth = double.PositiveInfinity;
+            RocketDockScroll.MaxHeight = Math.Max(200, workArea.Height - 170);
+        }
+        else
+        {
+            DockGripPath.Width = 12;
+            DockGripPath.Height = 20;
+            DockDivider.Width = 1;
+            DockDivider.Height = 34;
+            DockDivider.Margin = new Thickness(6, 2, 6, 2);
+            RocketDockScroll.MaxWidth = Math.Max(260, workArea.Width - 180);
+            RocketDockScroll.MaxHeight = double.PositiveInfinity;
+        }
+
+        RocketDockRoot.ContextMenu = BuildDockBackgroundContextMenu();
+        RocketDockItemsHost.Children.Clear();
+
+        foreach (var card in _config.Cards)
+        {
+            RocketDockItemsHost.Children.Add(BuildDockTileElement(card));
+        }
+    }
+
+    private Border BuildDockTileElement(CardConfig card)
+    {
+        var accentColor = ParseAccentColor(card.AccentColor);
+        var accentBrush = new SolidColorBrush(accentColor);
+        var accentSoftBrush = new SolidColorBrush(Color.FromArgb(44, accentColor.R, accentColor.G, accentColor.B));
+
+        var scale = new ScaleTransform(1.0, 1.0);
+        var isSplit = card.Type == CardTypes.SplitApp;
+
+        var tile = new Border
+        {
+            Width = 48,
+            Height = 48,
+            Margin = new Thickness(3),
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Cursor = isSplit ? Cursors.Arrow : Cursors.Hand,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = scale,
+            ContextMenu = BuildCardContextMenu(card),
+        };
+
+        tile.MouseEnter += (_, _) =>
+        {
+            scale.ScaleX = 1.16;
+            scale.ScaleY = 1.16;
+            tile.BorderBrush = accentBrush;
+            tile.Background = accentSoftBrush;
+            Panel.SetZIndex(tile, 20);
+        };
+        tile.MouseLeave += (_, _) =>
+        {
+            scale.ScaleX = 1.0;
+            scale.ScaleY = 1.0;
+            tile.BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
+            tile.Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
+            Panel.SetZIndex(tile, 0);
+        };
+
+        var root = new Grid();
+        var iconVisual = CreateCardIconVisual(card, accentBrush, accentSoftBrush, isSplit ? 38 : 42);
+        iconVisual.BorderThickness = new Thickness(0);
+        iconVisual.Background = Brushes.Transparent;
+        iconVisual.VerticalAlignment = isSplit ? VerticalAlignment.Top : VerticalAlignment.Center;
+        iconVisual.Margin = isSplit ? new Thickness(0, 1, 0, 0) : new Thickness(0);
+        root.Children.Add(iconVisual);
+
+        if (isSplit)
+        {
+            tile.ToolTip = $"{card.Title}\nBal: {card.Left?.Label} ({card.Left?.Path})\nJobb: {card.Right?.Label} ({card.Right?.Path})";
+
+            var miniGrid = new Grid
+            {
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Height = 16,
+                Margin = new Thickness(2, 0, 2, 2),
+            };
+            miniGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            miniGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
+            miniGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            Button CreateMicroBtn(string text, string sideKey, string? tip)
+            {
+                var b = new Button
+                {
+                    Content = new TextBlock { Text = text, FontSize = 9, FontWeight = FontWeights.Bold, Foreground = Brushes.White },
+                    Background = new SolidColorBrush(Color.FromArgb(215, 14, 18, 28)),
+                    BorderBrush = accentBrush,
+                    BorderThickness = new Thickness(0.8),
+                    Padding = new Thickness(0),
+                    Cursor = Cursors.Hand,
+                    ToolTip = tip,
+                    Template = CreateSplitHalfTemplate(4),
+                };
+                b.Click += (_, ev) =>
+                {
+                    ev.Handled = true;
+                    LaunchCardWithToast(card, sideKey);
+                };
+                return b;
+            }
+
+            var leftMicro = CreateMicroBtn(ShortSplitTag(card.Left?.Label, "V"), "left", $"{card.Left?.Label}\n{card.Left?.Path}");
+            Grid.SetColumn(leftMicro, 0);
+            miniGrid.Children.Add(leftMicro);
+
+            var rightMicro = CreateMicroBtn(ShortSplitTag(card.Right?.Label, "D11"), "right", $"{card.Right?.Label}\n{card.Right?.Path}");
+            Grid.SetColumn(rightMicro, 2);
+            miniGrid.Children.Add(rightMicro);
+
+            root.Children.Add(miniGrid);
+        }
+        else
+        {
+            var targetText = card.Type == CardTypes.Link ? (card.Url ?? string.Empty) : (card.Path ?? string.Empty);
+            tile.ToolTip = BuildCardTooltip(card, targetText);
+
+            tile.MouseLeftButtonUp += (_, ev) =>
+            {
+                if (IsInsideButton(ev.OriginalSource as DependencyObject)) return;
+                ev.Handled = true;
+                LaunchCardWithToast(card, null);
+            };
+        }
+
+        tile.Child = root;
+        return tile;
+    }
+
+    private static string ShortSplitTag(string? label, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return fallback;
+        var clean = label.Trim();
+        if (clean.StartsWith("Vulkan", StringComparison.OrdinalIgnoreCase)) return "V";
+        if (clean.StartsWith("DX", StringComparison.OrdinalIgnoreCase)) return clean.Length <= 4 ? clean : clean[..4];
+        return clean.Length <= 3 ? clean : clean[..2];
+    }
+
+    private void OnDockMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (IsInsideButton(e.OriginalSource as DependencyObject)) return;
+
+        // Allow dragging from grip or empty dock background, not from icon tiles unless Ctrl held.
+        if (e.LeftButton == MouseButtonState.Pressed)
+        {
+            try
+            {
+                DragMove();
+                SnapAndPersistDockAfterDrag();
+            }
+            catch
+            {
+                // Ignore cancelled drag.
+            }
+        }
+    }
+
+    private void SnapAndPersistDockAfterDrag()
+    {
+        var workArea = ScreenBoundsHelper.GetMonitorWorkAreaDip(this);
+        var currentRect = new Rect(Left, Top, ActualWidth, ActualHeight);
+        var snap = ScreenBoundsHelper.DetectEdgeSnap(currentRect, workArea, threshold: 24.0);
+
+        var oldEdge = DockEdges.Normalize(_config.Settings.DockEdge);
+        _config.Settings.DockEdge = snap.Edge;
+
+        if (DockEdges.IsVertical(oldEdge) != DockEdges.IsVertical(snap.Edge))
+        {
+            _suppressBoundsPersistence = true;
+            try
+            {
+                RenderRocketDock();
+                UpdateLayout();
+                var dockedPos = ScreenBoundsHelper.ComputeDockedPosition(
+                    snap.Edge,
+                    ActualWidth,
+                    ActualHeight,
+                    workArea,
+                    snap.Left,
+                    snap.Top);
+                Left = dockedPos.X;
+                Top = dockedPos.Y;
+            }
+            finally
+            {
+                _suppressBoundsPersistence = false;
+            }
+        }
+        else
+        {
+            _suppressBoundsPersistence = true;
+            try
+            {
+                Left = snap.Left;
+                Top = snap.Top;
+            }
+            finally
+            {
+                _suppressBoundsPersistence = false;
+            }
+        }
+
+        _configService.UpdateDockState(_config, true, _config.Settings.DockEdge, Left, Top);
+    }
+
+    private ContextMenu BuildDockBackgroundContextMenu()
+    {
+        var menu = new ContextMenu { Style = (Style)FindResource("DarkContextMenuStyle") };
+        var itemStyle = (Style)FindResource("DarkMenuItemStyle");
+        var sepStyle = (Style)FindResource("DarkMenuSeparatorStyle");
+
+        var posParent = new MenuItem { Header = "Dokk pozíció", Style = itemStyle };
+        var currentEdge = DockEdges.Normalize(_config.Settings.DockEdge);
+        void AddEdgeOption(string title, string edge)
+        {
+            var prefix = currentEdge == edge ? "✓ " : "   ";
+            var item = new MenuItem { Header = prefix + title, Style = itemStyle };
+            item.Click += (_, _) =>
+            {
+                _config.Settings.DockEdge = edge;
+                RenderRocketDock();
+                PositionRocketDockWindow(persist: true);
+            };
+            posParent.Items.Add(item);
+        }
+        AddEdgeOption("Szabad (lebegő)", DockEdges.None);
+        AddEdgeOption("Képernyő teteje", DockEdges.Top);
+        AddEdgeOption("Képernyő alja", DockEdges.Bottom);
+        AddEdgeOption("Bal szél", DockEdges.Left);
+        AddEdgeOption("Jobb szél", DockEdges.Right);
+        menu.Items.Add(posParent);
+
+        var pinItem = new MenuItem
+        {
+            Header = (_config.Settings.AlwaysOnTop ? "✓ " : "   ") + "Mindig felül",
+            Style = itemStyle,
+        };
+        pinItem.Click += (_, _) => OnToggleAlwaysOnTopClick(this, new RoutedEventArgs());
+        menu.Items.Add(pinItem);
+
+        var glassItem = new MenuItem
+        {
+            Header = (_config.Settings.GlassTheme ? "✓ " : "   ") + "Átlátszó üveg dizájn",
+            Style = itemStyle,
+        };
+        glassItem.Click += (_, _) => OnToggleGlassThemeClick(this, new RoutedEventArgs());
+        menu.Items.Add(glassItem);
+
+        var opacityParent = new MenuItem { Header = "Átlátszóság mértéke", Style = itemStyle };
+        foreach (var (label, val) in new[] { ("85%", 0.85), ("72% (Alap)", 0.72), ("55%", 0.55), ("38%", 0.38) })
+        {
+            var selected = Math.Abs(_config.Settings.GlassOpacity - val) < 0.04;
+            var opItem = new MenuItem { Header = (selected ? "✓ " : "   ") + label, Style = itemStyle };
+            opItem.Click += (_, _) =>
+            {
+                _configService.UpdateGlassTheme(_config, true, val);
+                ApplyVisualThemeState();
+                RenderRocketDock();
+            };
+            opacityParent.Items.Add(opItem);
+        }
+        menu.Items.Add(opacityParent);
+
+        var iconParent = new MenuItem { Header = "Ikon stílus", Style = itemStyle };
+        var curStyle = GlobalIconStyles.Normalize(_config.Settings.AppIconStyle);
+        void AddGlobalIconOpt(string title, string style)
+        {
+            var opt = new MenuItem { Header = (curStyle == style ? "✓ " : "   ") + title, Style = itemStyle };
+            opt.Click += (_, _) =>
+            {
+                _configService.UpdateAppIconStyle(_config, style);
+                ApplyIconStyleButtonState();
+                RenderRocketDock();
+            };
+            iconParent.Items.Add(opt);
+        }
+        AddGlobalIconOpt("Kártyánkénti", GlobalIconStyles.PerCard);
+        AddGlobalIconOpt("Eredeti app ikonok", GlobalIconStyles.Original);
+        AddGlobalIconOpt("Témázott app ikonok", GlobalIconStyles.Themed);
+        menu.Items.Add(iconParent);
+
+        menu.Items.Add(new Separator { Style = sepStyle });
+
+        var launchAllItem = new MenuItem { Header = "Minden eszköz indítása", Style = itemStyle };
+        launchAllItem.Click += (_, _) => OnLaunchAllClick(this, new RoutedEventArgs());
+        menu.Items.Add(launchAllItem);
+
+        var addCardItem = new MenuItem { Header = "+ Új gomb hozzáadása", Style = itemStyle };
+        addCardItem.Click += (_, _) => OpenAddCardDialog(null);
+        menu.Items.Add(addCardItem);
+
+        var updItem = new MenuItem { Header = $"Frissítés ellenőrzése ({UpdateService.GetCurrentVersionText()})", Style = itemStyle };
+        updItem.Click += async (_, _) => await CheckAndMaybeApplyUpdateAsync(manualTrigger: true);
+        menu.Items.Add(updItem);
+
+        menu.Items.Add(new Separator { Style = sepStyle });
+
+        var expandItem = new MenuItem { Header = "Teljes Dashboard nézet", Style = itemStyle };
+        expandItem.Click += (_, _) => SwitchToNormalDashboard();
+        menu.Items.Add(expandItem);
+
+        var exitItem = new MenuItem
+        {
+            Header = "Kilépés",
+            Style = itemStyle,
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F38794")),
+        };
+        exitItem.Click += (_, _) => Close();
+        menu.Items.Add(exitItem);
+
+        return menu;
+    }
+
+    // Topbar Mode Toggles
+    private void OnToggleAlwaysOnTopClick(object sender, RoutedEventArgs e)
+    {
+        var next = !_config.Settings.AlwaysOnTop;
+        Topmost = next;
+        _configService.UpdateAlwaysOnTop(_config, next);
+        ApplyVisualThemeState();
+        if (_config.Settings.DockMode)
+        {
+            RenderRocketDock();
+        }
+    }
+
+    private void OnToggleGlassThemeClick(object sender, RoutedEventArgs e)
+    {
+        _configService.UpdateGlassTheme(_config, !_config.Settings.GlassTheme);
+        ApplyVisualThemeState();
+        if (_config.Settings.DockMode)
+        {
+            RenderRocketDock();
+        }
+        else
+        {
+            RenderSections();
+        }
+    }
+
+    private void OnToggleCompactModeClick(object sender, RoutedEventArgs e)
+    {
+        _configService.UpdateCompactMode(_config, !_config.Settings.CompactMode);
+        ApplyCompactModeState();
+        RenderSections();
+    }
+
+    private void OnCycleIconStyleClick(object sender, RoutedEventArgs e)
+    {
+        var nextStyle = GlobalIconStyles.Normalize(_config.Settings.AppIconStyle) switch
+        {
+            GlobalIconStyles.PerCard => GlobalIconStyles.Original,
+            GlobalIconStyles.Original => GlobalIconStyles.Themed,
+            _ => GlobalIconStyles.PerCard,
+        };
+        _configService.UpdateAppIconStyle(_config, nextStyle);
+        ApplyIconStyleButtonState();
+        if (_config.Settings.DockMode)
+        {
+            RenderRocketDock();
+        }
+        else
+        {
+            RenderSections();
+        }
+    }
+
+    // GitHub Auto-Update
+    private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+    {
+        await CheckAndMaybeApplyUpdateAsync(manualTrigger: true);
+    }
+
+    private async Task CheckAndMaybeApplyUpdateAsync(bool manualTrigger)
+    {
+        try
+        {
+            if (manualTrigger)
+            {
+                ShowToast("Frissítés keresése a GitHubon...", ToastKind.Info, 2200);
+            }
+
+            var result = await UpdateService.CheckForUpdateAsync(_config.Settings.UpdateRepo);
+            if (result is null)
+            {
+                if (manualTrigger)
+                {
+                    ShowToast("Nem sikerült elérni a GitHub frissítési csatornát.", ToastKind.Warning, 3500);
+                }
+                return;
+            }
+
+            if (!result.IsUpdateAvailable)
+            {
+                if (manualTrigger)
+                {
+                    ShowToast($"Naprakész ({UpdateService.GetCurrentVersionText()}).", ToastKind.Success, 3000);
+                }
+                return;
+            }
+
+            ShowToast(
+                $"Új verzió elérhető ({result.TagName}) — letöltés és frissítés...",
+                ToastKind.Info,
+                5000);
+
+            var launched = await UpdateService.DownloadAndLaunchSelfUpdateAsync(result);
+            if (launched)
+            {
+                PersistCurrentWindowPosition();
+                Application.Current?.Shutdown();
+            }
+            else if (manualTrigger)
+            {
+                ShowToast("Fejlesztői módból futtatva az önfrissítés nem indul el.", ToastKind.Warning, 4000);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (manualTrigger)
+            {
+                ShowToast($"Frissítési hiba: {ex.Message}", ToastKind.Error, 4500);
+            }
+        }
+    }
+
+    // Grid & Card Rendering (Normal & Compact)
     private (int Columns, double CardWidth) ComputeGridMetrics()
     {
         var viewport = MainScrollViewer.ViewportWidth;
@@ -167,7 +1131,7 @@ public partial class MainWindow : Window
 
     private void OnMainViewportSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 1)
+        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 1 && !_config.Settings.DockMode)
         {
             RenderSections();
         }
@@ -229,7 +1193,6 @@ public partial class MainWindow : Window
 
             var sectionContainer = new StackPanel { Margin = new Thickness(0, 0, 0, isCompact ? 14 : 24) };
 
-            // Section Header
             var headerBorder = new Border
             {
                 BorderBrush = (Brush)FindResource("BorderSubtleBrush"),
@@ -400,14 +1363,28 @@ public partial class MainWindow : Window
         return (Color)ColorConverter.ConvertFromString("#d4a853");
     }
 
+    private (Brush Surface, Brush Hover, Brush Border) GetCardSurfaceBrushes()
+    {
+        if (_config.Settings.GlassTheme)
+        {
+            return (
+                new SolidColorBrush(Color.FromArgb(135, 23, 28, 41)),
+                new SolidColorBrush(Color.FromArgb(190, 32, 40, 58)),
+                new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)));
+        }
+
+        return (
+            (Brush)FindResource("BgSurfaceBrush"),
+            (Brush)FindResource("BgSurfaceHoverBrush"),
+            (Brush)FindResource("BorderSubtleBrush"));
+    }
+
     private Border BuildCardElement(CardConfig card, double width)
     {
         var accentColor = ParseAccentColor(card.AccentColor);
         var accentBrush = new SolidColorBrush(accentColor);
         var accentSoftBrush = new SolidColorBrush(Color.FromArgb(38, accentColor.R, accentColor.G, accentColor.B));
-        var surfaceBrush = (Brush)FindResource("BgSurfaceBrush");
-        var hoverBrush = (Brush)FindResource("BgSurfaceHoverBrush");
-        var subtleBorder = (Brush)FindResource("BorderSubtleBrush");
+        var (surfaceBrush, hoverBrush, subtleBorder) = GetCardSurfaceBrushes();
 
         var isSplit = card.Type == CardTypes.SplitApp;
 
@@ -448,7 +1425,6 @@ public partial class MainWindow : Window
         rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
         rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // Left Accent Strip
         rootGrid.Children.Add(new Border
         {
             Background = accentBrush,
@@ -458,7 +1434,6 @@ public partial class MainWindow : Window
         var contentGrid = new Grid { Margin = new Thickness(15, 14, 14, 12) };
         Grid.SetColumn(contentGrid, 1);
 
-        // Top-right 3-dots Menu Button
         var menuBtn = CreateCardMenuButton(card);
         contentGrid.Children.Add(menuBtn);
         cardBorder.ContextMenu = BuildCardContextMenu(card);
@@ -469,7 +1444,6 @@ public partial class MainWindow : Window
             contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(12) });
             contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            // Top Info Row
             var headerGrid = new Grid();
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -511,7 +1485,6 @@ public partial class MainWindow : Window
 
             contentGrid.Children.Add(headerGrid);
 
-            // Bottom 50% - 50% Split Halves
             var halvesGrid = new Grid();
             Grid.SetRow(halvesGrid, 2);
             halvesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -579,7 +1552,6 @@ public partial class MainWindow : Window
             mainRow.Children.Add(textStack);
             contentGrid.Children.Add(mainRow);
 
-            // Footer Row
             var footerGrid = new Grid { Margin = new Thickness(0, 12, 0, 0) };
             Grid.SetRow(footerGrid, 1);
 
@@ -656,9 +1628,7 @@ public partial class MainWindow : Window
         var accentColor = ParseAccentColor(card.AccentColor);
         var accentBrush = new SolidColorBrush(accentColor);
         var accentSoftBrush = new SolidColorBrush(Color.FromArgb(38, accentColor.R, accentColor.G, accentColor.B));
-        var surfaceBrush = (Brush)FindResource("BgSurfaceBrush");
-        var hoverBrush = (Brush)FindResource("BgSurfaceHoverBrush");
-        var subtleBorder = (Brush)FindResource("BorderSubtleBrush");
+        var (surfaceBrush, hoverBrush, subtleBorder) = GetCardSurfaceBrushes();
 
         var isSplit = card.Type == CardTypes.SplitApp;
 
@@ -701,7 +1671,6 @@ public partial class MainWindow : Window
         rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(3) });
         rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // Top 3px accent strip
         rootGrid.Children.Add(new Border
         {
             Background = accentBrush,
@@ -761,7 +1730,6 @@ public partial class MainWindow : Window
             var targetText = card.Type == CardTypes.Link ? (card.Url ?? string.Empty) : (card.Path ?? string.Empty);
             tileBorder.ToolTip = BuildCardTooltip(card, targetText);
 
-            // Corner indicator dot (missing path or startup tool)
             if (card.Type is CardTypes.App or CardTypes.Folder)
             {
                 var exists = LauncherService.CheckLocalPathExists(card.Path, expectDir: card.Type == CardTypes.Folder);
@@ -856,7 +1824,7 @@ public partial class MainWindow : Window
             ev.Handled = true;
             var menu = BuildCardContextMenu(card);
             menu.PlacementTarget = menuBtn;
-            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.Placement = PlacementMode.Bottom;
             menu.IsOpen = true;
         };
         return menuBtn;
@@ -1118,7 +2086,7 @@ public partial class MainWindow : Window
         {
             if (_configService.MoveCardWithinSection(_config, card.Id, -1))
             {
-                RenderSections();
+                RefreshCurrentCardsView();
             }
         };
         menu.Items.Add(movePrevItem);
@@ -1133,14 +2101,13 @@ public partial class MainWindow : Window
         {
             if (_configService.MoveCardWithinSection(_config, card.Id, 1))
             {
-                RenderSections();
+                RefreshCurrentCardsView();
             }
         };
         menu.Items.Add(moveNextItem);
 
         menu.Items.Add(new Separator { Style = sepStyle });
 
-        // Quick Icon Mode Options
         var currentMode = IconModes.Normalize(card.IconMode);
         void AddIconModeMenuItem(string title, string mode)
         {
@@ -1149,7 +2116,7 @@ public partial class MainWindow : Window
             item.Click += (_, _) =>
             {
                 _configService.UpdateCardIconMode(_config, card.Id, mode);
-                RenderSections();
+                RefreshCurrentCardsView();
             };
             menu.Items.Add(item);
         }
@@ -1195,6 +2162,18 @@ public partial class MainWindow : Window
         return menu;
     }
 
+    private void RefreshCurrentCardsView()
+    {
+        if (_config.Settings.DockMode)
+        {
+            RenderRocketDock();
+        }
+        else
+        {
+            RenderSections();
+        }
+    }
+
     // Internal Reorder & External File/Folder/URL Drag-and-Drop
     private static bool IsExternalDrop(IDataObject data)
     {
@@ -1218,7 +2197,10 @@ public partial class MainWindow : Window
     {
         if (!IsExternalDrop(e.Data)) return;
         e.Effects = DragDropEffects.Copy;
-        ExternalDropOverlay.Visibility = Visibility.Visible;
+        if (!_config.Settings.DockMode)
+        {
+            ExternalDropOverlay.Visibility = Visibility.Visible;
+        }
         e.Handled = true;
     }
 
@@ -1282,7 +2264,10 @@ public partial class MainWindow : Window
             else if (IsExternalDrop(ev.Data))
             {
                 ev.Effects = DragDropEffects.Copy;
-                ExternalDropOverlay.Visibility = Visibility.Visible;
+                if (!_config.Settings.DockMode)
+                {
+                    ExternalDropOverlay.Visibility = Visibility.Visible;
+                }
                 ev.Handled = true;
             }
         };
@@ -1406,7 +2391,7 @@ public partial class MainWindow : Window
         }
 
         UpdateTopbarCounts();
-        RenderSections();
+        RefreshCurrentCardsView();
 
         if (added.Count == 1)
         {
@@ -1479,27 +2464,6 @@ public partial class MainWindow : Window
         }
     }
 
-    // Mode Toggles
-    private void OnToggleCompactModeClick(object sender, RoutedEventArgs e)
-    {
-        _configService.UpdateCompactMode(_config, !_config.Settings.CompactMode);
-        ApplyCompactModeState();
-        RenderSections();
-    }
-
-    private void OnCycleIconStyleClick(object sender, RoutedEventArgs e)
-    {
-        var nextStyle = GlobalIconStyles.Normalize(_config.Settings.AppIconStyle) switch
-        {
-            GlobalIconStyles.PerCard => GlobalIconStyles.Original,
-            GlobalIconStyles.Original => GlobalIconStyles.Themed,
-            _ => GlobalIconStyles.PerCard,
-        };
-        _configService.UpdateAppIconStyle(_config, nextStyle);
-        ApplyIconStyleButtonState();
-        RenderSections();
-    }
-
     // Card CRUD Dialogs
     private void OnNewCardClick(object sender, RoutedEventArgs e) => OpenAddCardDialog(null);
 
@@ -1510,7 +2474,7 @@ public partial class MainWindow : Window
         {
             var created = _configService.AddCard(_config, dlg.ResultCard);
             UpdateTopbarCounts();
-            RenderSections();
+            RefreshCurrentCardsView();
             ShowToast($"Új gomb létrehozva: {created.Title}", ToastKind.Success, 2800);
         }
     }
@@ -1522,7 +2486,7 @@ public partial class MainWindow : Window
         {
             _configService.UpdateCard(_config, card.Id, dlg.ResultCard);
             UpdateTopbarCounts();
-            RenderSections();
+            RefreshCurrentCardsView();
             ShowToast("Gomb frissítve.", ToastKind.Success, 2800);
         }
     }
@@ -1540,7 +2504,7 @@ public partial class MainWindow : Window
 
         _configService.DeleteCard(_config, card.Id);
         UpdateTopbarCounts();
-        RenderSections();
+        RefreshCurrentCardsView();
         ShowToast("Gomb törölve.", ToastKind.Info, 2600);
     }
 
@@ -1863,13 +2827,27 @@ public partial class MainWindow : Window
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.K)
         {
             e.Handled = true;
+            if (_config.Settings.DockMode) SwitchToNormalDashboard();
             SearchTextBox.Focus();
             SearchTextBox.SelectAll();
         }
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.M)
         {
             e.Handled = true;
-            OnToggleCompactModeClick(this, new RoutedEventArgs());
+            if (!_config.Settings.DockMode)
+            {
+                OnToggleCompactModeClick(this, new RoutedEventArgs());
+            }
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D)
+        {
+            e.Handled = true;
+            OnToggleDockModeClick(this, new RoutedEventArgs());
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.G)
+        {
+            e.Handled = true;
+            OnToggleGlassThemeClick(this, new RoutedEventArgs());
         }
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.S)
         {
