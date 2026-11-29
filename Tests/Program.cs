@@ -63,9 +63,10 @@ internal static class Program
             TestUpdateServiceParsingAndVersions();
             TestScreenBoundsAndEdgeSnapping();
             TestDockAndGlassSettingsPersistence(tempDir.FullName);
+            TestDockHoverLabelPlacement();
             TestWpfXamlInstantiation(tempDir.FullName);
 
-            Console.WriteLine("ALL 12 TEST SUITES PASSED.");
+            Console.WriteLine("ALL 13 TEST SUITES PASSED.");
             return 0;
         }
         finally
@@ -511,6 +512,8 @@ internal static class Program
         cfg.Settings.GlassTheme = true;
         store.Save(cfg);
         var dockHorizWin = new MainWindow(cfgPath, enableUpdateCheck: false);
+        Assert(dockHorizWin.DockHoverPopup != null, "DockHoverPopup must be instantiated");
+        Assert(dockHorizWin.DockHoverPopup!.CustomPopupPlacementCallback != null, "DockHoverPopup placement callback must be wired");
         dockHorizWin.Close();
 
         // 4. RocketDock Vertical (Right) mode
@@ -534,5 +537,37 @@ internal static class Program
         settingsDialog.Close();
 
         Console.WriteLine("PASS: TestWpfXamlInstantiation");
+    }
+
+    private static void TestDockHoverLabelPlacement()
+    {
+        var popupSize = new Size(140, 44);
+        var targetSize = new Size(48, 48);
+        var expectedCenterX = (48.0 - 140.0) / 2.0;
+        var expectedCenterY = (48.0 - 44.0) / 2.0;
+
+        var topPlacements = MainWindow.ComputeDockHoverPopupPlacements(DockEdges.Top, popupSize, targetSize);
+        Assert(topPlacements.Length >= 2, "Top edge should return primary and fallback placements");
+        Assert(Math.Abs(topPlacements[0].Point.X - expectedCenterX) < 0.01, "Top hover label should be horizontally centered");
+        Assert(Math.Abs(topPlacements[0].Point.Y - 52.0) < 0.01, "Top hover label should appear below icon");
+        Assert(Math.Abs(topPlacements[1].Point.Y - (-48.0)) < 0.01, "Top hover label fallback should flip above icon");
+
+        var floatPlacements = MainWindow.ComputeDockHoverPopupPlacements(DockEdges.None, popupSize, targetSize);
+        Assert(Math.Abs(floatPlacements[0].Point.Y - 52.0) < 0.01, "Floating dock hover label should appear below icon");
+
+        var bottomPlacements = MainWindow.ComputeDockHoverPopupPlacements(DockEdges.Bottom, popupSize, targetSize);
+        Assert(Math.Abs(bottomPlacements[0].Point.X - expectedCenterX) < 0.01, "Bottom hover label should be horizontally centered");
+        Assert(Math.Abs(bottomPlacements[0].Point.Y - (-48.0)) < 0.01, "Bottom hover label should appear above icon");
+        Assert(Math.Abs(bottomPlacements[1].Point.Y - 52.0) < 0.01, "Bottom hover label fallback should flip below icon");
+
+        var leftPlacements = MainWindow.ComputeDockHoverPopupPlacements(DockEdges.Left, popupSize, targetSize);
+        Assert(Math.Abs(leftPlacements[0].Point.X - 52.0) < 0.01, "Left vertical dock hover label should appear to the right of icon");
+        Assert(Math.Abs(leftPlacements[0].Point.Y - expectedCenterY) < 0.01, "Left vertical dock hover label should be vertically centered");
+
+        var rightPlacements = MainWindow.ComputeDockHoverPopupPlacements(DockEdges.Right, popupSize, targetSize);
+        Assert(Math.Abs(rightPlacements[0].Point.X - (-144.0)) < 0.01, "Right vertical dock hover label should appear to the left of icon");
+        Assert(Math.Abs(rightPlacements[0].Point.Y - expectedCenterY) < 0.01, "Right vertical dock hover label should be vertically centered");
+
+        Console.WriteLine("PASS: TestDockHoverLabelPlacement");
     }
 }

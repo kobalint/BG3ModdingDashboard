@@ -40,6 +40,7 @@ public partial class MainWindow : Window
 
     private Point _dragStartPoint;
     private string? _dragCandidateCardId;
+    private UIElement? _dockHoverTarget;
 
     public MainWindow() : this(null, true)
     {
@@ -73,10 +74,15 @@ public partial class MainWindow : Window
         };
 
         VersionBadgeText.Text = UpdateService.GetCurrentVersionText();
+        DockHoverPopup.CustomPopupPlacementCallback = ComputeDockHoverPopupPlacement;
+        WireDockUtilityHoverLabels();
+        RocketDockScroll.ScrollChanged += (_, _) => HideDockHoverLabel();
+        Deactivated += (_, _) => HideDockHoverLabel();
         PreviewKeyDown += OnWindowPreviewKeyDown;
         Loaded += OnWindowLoaded;
         Closing += (_, _) =>
         {
+            HideDockHoverLabel();
             _notesSaveTimer.Stop();
             _boundsSaveTimer.Stop();
             FlushNotesSave();
@@ -591,6 +597,7 @@ public partial class MainWindow : Window
 
     private void SwitchToNormalDashboard()
     {
+        HideDockHoverLabel();
         _suppressBoundsPersistence = true;
         try
         {
@@ -713,6 +720,7 @@ public partial class MainWindow : Window
 
     private void RenderRocketDock()
     {
+        HideDockHoverLabel();
         var edge = DockEdges.Normalize(_config.Settings.DockEdge);
         var isVertical = DockEdges.IsVertical(edge);
         var workArea = ScreenBoundsHelper.GetMonitorWorkAreaDip(this);
@@ -759,6 +767,9 @@ public partial class MainWindow : Window
 
         var scale = new ScaleTransform(1.0, 1.0);
         var isSplit = card.Type == CardTypes.SplitApp;
+        var hoverSubtitle = isSplit
+            ? $"{card.Left?.Label} / {card.Right?.Label}"
+            : null;
 
         var tile = new Border
         {
@@ -782,6 +793,7 @@ public partial class MainWindow : Window
             tile.BorderBrush = accentBrush;
             tile.Background = accentSoftBrush;
             Panel.SetZIndex(tile, 20);
+            ShowDockHoverLabel(tile, card.Title, hoverSubtitle, accentBrush);
         };
         tile.MouseLeave += (_, _) =>
         {
@@ -790,7 +802,9 @@ public partial class MainWindow : Window
             tile.BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
             tile.Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
             Panel.SetZIndex(tile, 0);
+            HideDockHoverLabel(tile);
         };
+        tile.ContextMenuOpening += (_, _) => HideDockHoverLabel();
 
         var root = new Grid();
         var iconVisual = CreateCardIconVisual(card, accentBrush, accentSoftBrush, isSplit ? 38 : 42);
@@ -802,8 +816,6 @@ public partial class MainWindow : Window
 
         if (isSplit)
         {
-            tile.ToolTip = $"{card.Title}\nBal: {card.Left?.Label} ({card.Left?.Path})\nJobb: {card.Right?.Label} ({card.Right?.Path})";
-
             var miniGrid = new Grid
             {
                 VerticalAlignment = VerticalAlignment.Bottom,
@@ -814,7 +826,7 @@ public partial class MainWindow : Window
             miniGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
             miniGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            Button CreateMicroBtn(string text, string sideKey, string? tip)
+            Button CreateMicroBtn(string text, string sideKey, string? sideLabel)
             {
                 var b = new Button
                 {
@@ -824,8 +836,15 @@ public partial class MainWindow : Window
                     BorderThickness = new Thickness(0.8),
                     Padding = new Thickness(0),
                     Cursor = Cursors.Hand,
-                    ToolTip = tip,
                     Template = CreateSplitHalfTemplate(4),
+                };
+                b.MouseEnter += (_, _) => ShowDockHoverLabel(tile, card.Title, sideLabel, accentBrush);
+                b.MouseLeave += (_, _) =>
+                {
+                    if (tile.IsMouseOver)
+                    {
+                        ShowDockHoverLabel(tile, card.Title, hoverSubtitle, accentBrush);
+                    }
                 };
                 b.Click += (_, ev) =>
                 {
@@ -835,11 +854,11 @@ public partial class MainWindow : Window
                 return b;
             }
 
-            var leftMicro = CreateMicroBtn(ShortSplitTag(card.Left?.Label, "V"), "left", $"{card.Left?.Label}\n{card.Left?.Path}");
+            var leftMicro = CreateMicroBtn(ShortSplitTag(card.Left?.Label, "V"), "left", card.Left?.Label);
             Grid.SetColumn(leftMicro, 0);
             miniGrid.Children.Add(leftMicro);
 
-            var rightMicro = CreateMicroBtn(ShortSplitTag(card.Right?.Label, "D11"), "right", $"{card.Right?.Label}\n{card.Right?.Path}");
+            var rightMicro = CreateMicroBtn(ShortSplitTag(card.Right?.Label, "D11"), "right", card.Right?.Label);
             Grid.SetColumn(rightMicro, 2);
             miniGrid.Children.Add(rightMicro);
 
@@ -847,9 +866,6 @@ public partial class MainWindow : Window
         }
         else
         {
-            var targetText = card.Type == CardTypes.Link ? (card.Url ?? string.Empty) : (card.Path ?? string.Empty);
-            tile.ToolTip = BuildCardTooltip(card, targetText);
-
             tile.MouseLeftButtonUp += (_, ev) =>
             {
                 if (IsInsideButton(ev.OriginalSource as DependencyObject)) return;
@@ -871,6 +887,90 @@ public partial class MainWindow : Window
         return clean.Length <= 3 ? clean : clean[..2];
     }
 
+    private void WireDockUtilityHoverLabels()
+    {
+        void Attach(UIElement element, string label, string? subtitle = null)
+        {
+            element.MouseEnter += (_, _) => ShowDockHoverLabel(element, label, subtitle, null);
+            element.MouseLeave += (_, _) => HideDockHoverLabel(element);
+        }
+
+        Attach(DockTopmostBtn, "Mindig felül");
+        Attach(DockGlassBtn, "Átlátszó üveg dizájn", "Ctrl+G");
+        Attach(DockSettingsBtn, "Beállítások", "Átlátszóság, dokk pozíció");
+        Attach(DockExpandBtn, "Teljes Dashboard nézet", "Ctrl+D");
+    }
+
+    private void ShowDockHoverLabel(UIElement target, string title, string? subtitle, Brush? accentBrush)
+    {
+        if (!_config.Settings.DockMode || string.IsNullOrWhiteSpace(title)) return;
+
+        DockHoverTitleText.Text = title.Trim();
+        if (string.IsNullOrWhiteSpace(subtitle))
+        {
+            DockHoverSubText.Text = string.Empty;
+            DockHoverSubText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            DockHoverSubText.Text = subtitle.Trim();
+            DockHoverSubText.Visibility = Visibility.Visible;
+        }
+
+        if (accentBrush is SolidColorBrush scb)
+        {
+            DockHoverBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(195, scb.Color.R, scb.Color.G, scb.Color.B));
+        }
+        else
+        {
+            DockHoverBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(190, 184, 138, 62));
+        }
+
+        _dockHoverTarget = target;
+        DockHoverPopup.IsOpen = false;
+        DockHoverPopup.PlacementTarget = target;
+        DockHoverPopup.IsOpen = true;
+    }
+
+    private void HideDockHoverLabel(UIElement? expectedTarget = null)
+    {
+        if (expectedTarget != null && !ReferenceEquals(_dockHoverTarget, expectedTarget)) return;
+        _dockHoverTarget = null;
+        if (DockHoverPopup.IsOpen)
+        {
+            DockHoverPopup.IsOpen = false;
+        }
+    }
+
+    private CustomPopupPlacement[] ComputeDockHoverPopupPlacement(Size popupSize, Size targetSize, Point offset)
+    {
+        return ComputeDockHoverPopupPlacements(_config.Settings.DockEdge, popupSize, targetSize);
+    }
+
+    internal static CustomPopupPlacement[] ComputeDockHoverPopupPlacements(
+        string? dockEdge,
+        Size popupSize,
+        Size targetSize,
+        double gap = 4.0)
+    {
+        var normalized = DockEdges.Normalize(dockEdge);
+        var centerX = (targetSize.Width - popupSize.Width) / 2.0;
+        var centerY = (targetSize.Height - popupSize.Height) / 2.0;
+
+        var below = new CustomPopupPlacement(new Point(centerX, targetSize.Height + gap), PopupPrimaryAxis.Horizontal);
+        var above = new CustomPopupPlacement(new Point(centerX, -popupSize.Height - gap), PopupPrimaryAxis.Horizontal);
+        var right = new CustomPopupPlacement(new Point(targetSize.Width + gap, centerY), PopupPrimaryAxis.Vertical);
+        var left = new CustomPopupPlacement(new Point(-popupSize.Width - gap, centerY), PopupPrimaryAxis.Vertical);
+
+        return normalized switch
+        {
+            DockEdges.Bottom => new[] { above, below },
+            DockEdges.Left => new[] { right, left, below },
+            DockEdges.Right => new[] { left, right, below },
+            _ => new[] { below, above },
+        };
+    }
+
     private void OnDockMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (IsInsideButton(e.OriginalSource as DependencyObject)) return;
@@ -878,6 +978,7 @@ public partial class MainWindow : Window
         // Allow dragging from grip or empty dock background, not from icon tiles unless Ctrl held.
         if (e.LeftButton == MouseButtonState.Pressed)
         {
+            HideDockHoverLabel();
             try
             {
                 DragMove();
