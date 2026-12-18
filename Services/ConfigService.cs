@@ -44,11 +44,24 @@ public sealed class ConfigService
             }
 
             var json = File.ReadAllText(ConfigPath, Utf8NoBom);
+            bool hasSnippetKey = false;
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                hasSnippetKey = doc.RootElement.ValueKind == JsonValueKind.Object &&
+                                doc.RootElement.TryGetProperty("snippetTemplates", out _);
+            }
+            catch
+            {
+                hasSnippetKey = false;
+            }
+
             var config = JsonSerializer.Deserialize<DashboardConfig>(json, JsonOptions);
             if (config is null)
             {
                 config = CreateDefaultConfig();
                 Save(config);
+                hasSnippetKey = true;
             }
             config.Settings ??= new AppSettings();
             config.Settings.AppIconStyle = GlobalIconStyles.Normalize(config.Settings.AppIconStyle);
@@ -69,6 +82,15 @@ public sealed class ConfigService
             }
             config.Todos ??= new List<TodoItem>();
             config.Notes ??= string.Empty;
+            if (!hasSnippetKey)
+            {
+                config.SnippetTemplates = CreateDefaultSnippetTemplates();
+            }
+            else
+            {
+                config.SnippetTemplates ??= new List<SnippetTemplate>();
+            }
+            NormalizeSnippetTemplates(config.SnippetTemplates);
             return config;
         }
     }
@@ -438,6 +460,249 @@ public sealed class ConfigService
         }
     }
 
+    public SnippetTemplate AddSnippetTemplate(DashboardConfig config, string name, bool isFavorite = false)
+    {
+        lock (_lock)
+        {
+            var cleaned = (name ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(cleaned))
+            {
+                throw new ArgumentException("A sablon neve nem lehet üres.");
+            }
+
+            config.SnippetTemplates ??= new List<SnippetTemplate>();
+            var template = new SnippetTemplate
+            {
+                Id = $"tpl-{Guid.NewGuid().ToString("N")[..8]}",
+                Name = cleaned,
+                IsFavorite = isFavorite,
+                Steps = new List<SnippetStep>(),
+            };
+            config.SnippetTemplates.Add(template);
+            config.Settings.SnippetActiveTemplateId = template.Id;
+            Save(config);
+            return template;
+        }
+    }
+
+    public void RenameSnippetTemplate(DashboardConfig config, string templateId, string newName)
+    {
+        lock (_lock)
+        {
+            var cleaned = (newName ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(cleaned))
+            {
+                throw new ArgumentException("A sablon neve nem lehet üres.");
+            }
+
+            var tpl = FindSnippetTemplate(config, templateId);
+            tpl.Name = cleaned;
+            Save(config);
+        }
+    }
+
+    public void SetSnippetTemplateFavorite(DashboardConfig config, string templateId, bool isFavorite)
+    {
+        lock (_lock)
+        {
+            var tpl = FindSnippetTemplate(config, templateId);
+            tpl.IsFavorite = isFavorite;
+            Save(config);
+        }
+    }
+
+    public void DeleteSnippetTemplate(DashboardConfig config, string templateId)
+    {
+        lock (_lock)
+        {
+            config.SnippetTemplates ??= new List<SnippetTemplate>();
+            var removed = config.SnippetTemplates.RemoveAll(t => t.Id == templateId);
+            if (removed == 0)
+            {
+                throw new KeyNotFoundException($"A megadott sablon nem található: {templateId}");
+            }
+            if (config.Settings.SnippetActiveTemplateId == templateId)
+            {
+                config.Settings.SnippetActiveTemplateId = config.SnippetTemplates.FirstOrDefault()?.Id;
+            }
+            Save(config);
+        }
+    }
+
+    public SnippetStep AddSnippetStep(DashboardConfig config, string templateId, string? note, string command)
+    {
+        lock (_lock)
+        {
+            var cleanedCmd = (command ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(cleanedCmd))
+            {
+                throw new ArgumentException("A parancs / útvonal nem lehet üres.");
+            }
+
+            var tpl = FindSnippetTemplate(config, templateId);
+            tpl.Steps ??= new List<SnippetStep>();
+            var step = new SnippetStep
+            {
+                Id = $"step-{Guid.NewGuid().ToString("N")[..8]}",
+                Note = (note ?? string.Empty).Trim(),
+                Command = cleanedCmd,
+            };
+            tpl.Steps.Add(step);
+            Save(config);
+            return step;
+        }
+    }
+
+    public void UpdateSnippetStep(DashboardConfig config, string templateId, string stepId, string? note, string command)
+    {
+        lock (_lock)
+        {
+            var cleanedCmd = (command ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(cleanedCmd))
+            {
+                throw new ArgumentException("A parancs / útvonal nem lehet üres.");
+            }
+
+            var tpl = FindSnippetTemplate(config, templateId);
+            var step = tpl.Steps.FirstOrDefault(s => s.Id == stepId)
+                ?? throw new KeyNotFoundException($"A megadott lépés nem található: {stepId}");
+            step.Note = (note ?? string.Empty).Trim();
+            step.Command = cleanedCmd;
+            Save(config);
+        }
+    }
+
+    public void DeleteSnippetStep(DashboardConfig config, string templateId, string stepId)
+    {
+        lock (_lock)
+        {
+            var tpl = FindSnippetTemplate(config, templateId);
+            var removed = tpl.Steps.RemoveAll(s => s.Id == stepId);
+            if (removed == 0)
+            {
+                throw new KeyNotFoundException($"A megadott lépés nem található: {stepId}");
+            }
+            Save(config);
+        }
+    }
+
+    public bool MoveSnippetStep(DashboardConfig config, string templateId, string stepId, int delta)
+    {
+        lock (_lock)
+        {
+            var tpl = FindSnippetTemplate(config, templateId);
+            var index = tpl.Steps.FindIndex(s => s.Id == stepId);
+            var swapIndex = index + delta;
+            if (index < 0 || swapIndex < 0 || swapIndex >= tpl.Steps.Count)
+            {
+                return false;
+            }
+
+            (tpl.Steps[index], tpl.Steps[swapIndex]) = (tpl.Steps[swapIndex], tpl.Steps[index]);
+            Save(config);
+            return true;
+        }
+    }
+
+    public void UpdateSnippetWindowBounds(DashboardConfig config, double left, double top, double width, double height)
+    {
+        lock (_lock)
+        {
+            if (!double.IsNaN(left) && !double.IsInfinity(left)) config.Settings.SnippetWindowLeft = Math.Round(left, 1);
+            if (!double.IsNaN(top) && !double.IsInfinity(top)) config.Settings.SnippetWindowTop = Math.Round(top, 1);
+            if (!double.IsNaN(width) && width > 120) config.Settings.SnippetWindowWidth = Math.Round(width, 1);
+            if (!double.IsNaN(height) && height > 120) config.Settings.SnippetWindowHeight = Math.Round(height, 1);
+            Save(config);
+        }
+    }
+
+    public void UpdateSnippetWindowTopmost(DashboardConfig config, bool topmost)
+    {
+        lock (_lock)
+        {
+            config.Settings.SnippetWindowTopmost = topmost;
+            Save(config);
+        }
+    }
+
+    public void UpdateSnippetActiveTemplate(DashboardConfig config, string? templateId)
+    {
+        lock (_lock)
+        {
+            config.Settings.SnippetActiveTemplateId = string.IsNullOrWhiteSpace(templateId) ? null : templateId.Trim();
+            Save(config);
+        }
+    }
+
+    private static SnippetTemplate FindSnippetTemplate(DashboardConfig config, string templateId)
+    {
+        config.SnippetTemplates ??= new List<SnippetTemplate>();
+        return config.SnippetTemplates.FirstOrDefault(t => t.Id == templateId)
+            ?? throw new KeyNotFoundException($"A megadott sablon nem található: {templateId}");
+    }
+
+    private static void NormalizeSnippetTemplates(List<SnippetTemplate> templates)
+    {
+        foreach (var tpl in templates)
+        {
+            tpl.Id = string.IsNullOrWhiteSpace(tpl.Id) ? $"tpl-{Guid.NewGuid().ToString("N")[..8]}" : tpl.Id.Trim();
+            tpl.Name = string.IsNullOrWhiteSpace(tpl.Name) ? "Névtelen sablon" : tpl.Name.Trim();
+            tpl.Steps ??= new List<SnippetStep>();
+            foreach (var step in tpl.Steps)
+            {
+                step.Id = string.IsNullOrWhiteSpace(step.Id) ? $"step-{Guid.NewGuid().ToString("N")[..8]}" : step.Id.Trim();
+                step.Note ??= string.Empty;
+                step.Command ??= string.Empty;
+            }
+        }
+    }
+
+    public static List<SnippetTemplate> CreateDefaultSnippetTemplates() => new()
+    {
+        new SnippetTemplate
+        {
+            Id = "tpl-se-spawn",
+            Name = "SE — Tárgy spawnolás",
+            IsFavorite = true,
+            Steps = new List<SnippetStep>
+            {
+                new()
+                {
+                    Id = "step-se-1",
+                    Note = "Tárgy hozzáadása a kiválasztott karakter inventory-jához (UUID cserélendő)",
+                    Command = "Osi.TemplateAddTo(\"ITEM_ROOT_TEMPLATE_UUID\", Osi.GetHostCharacter(), 1, 1)",
+                },
+                new()
+                {
+                    Id = "step-se-2",
+                    Note = "Tárgy lerakása közvetlenül a karakter lábához a világban",
+                    Command = "local x,y,z = Osi.GetPosition(Osi.GetHostCharacter()); Osi.CreateAt(\"ITEM_ROOT_TEMPLATE_UUID\", x, y, z, 1, 0, \"\")",
+                },
+            },
+        },
+        new SnippetTemplate
+        {
+            Id = "tpl-toolkit-icons",
+            Name = "Toolkit — Ikon útvonalak",
+            IsFavorite = true,
+            Steps = new List<SnippetStep>
+            {
+                new()
+                {
+                    Id = "step-tk-1",
+                    Note = "Ikon atlasz forrásmappa (DDS)",
+                    Command = @"Public\<ModName>\Assets\Textures\Icons",
+                },
+                new()
+                {
+                    Id = "step-tk-2",
+                    Note = "Controller UI ikonok (144x144 DDS)",
+                    Command = @"Public\<ModName>\GUI\Assets\ControllerUIIcons\items_png",
+                },
+            },
+        },
+    };
+
     private static void EnsureSectionExists(DashboardConfig config, string sectionId)
     {
         if (!config.Sections.Any(s => s.Id == sectionId))
@@ -648,6 +913,7 @@ public sealed class ConfigService
                 "- Mod UUID / Handle:\n" +
                 "- Spell / Status nevek:\n" +
                 "- Következő tesztelési lépés:\n",
+            SnippetTemplates = CreateDefaultSnippetTemplates(),
         };
     }
 }

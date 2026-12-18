@@ -90,6 +90,9 @@ public sealed class DashboardConfig
 
     [JsonPropertyName("notes")]
     public string Notes { get; set; } = string.Empty;
+
+    [JsonPropertyName("snippetTemplates")]
+    public List<SnippetTemplate> SnippetTemplates { get; set; } = new();
 }
 
 public sealed class AppSettings
@@ -144,6 +147,24 @@ public sealed class AppSettings
 
     [JsonPropertyName("updateRepo")]
     public string UpdateRepo { get; set; } = "kobalint/BG3ModdingDashboard";
+
+    [JsonPropertyName("snippetWindowLeft")]
+    public double? SnippetWindowLeft { get; set; }
+
+    [JsonPropertyName("snippetWindowTop")]
+    public double? SnippetWindowTop { get; set; }
+
+    [JsonPropertyName("snippetWindowWidth")]
+    public double? SnippetWindowWidth { get; set; }
+
+    [JsonPropertyName("snippetWindowHeight")]
+    public double? SnippetWindowHeight { get; set; }
+
+    [JsonPropertyName("snippetWindowTopmost")]
+    public bool SnippetWindowTopmost { get; set; } = true;
+
+    [JsonPropertyName("snippetActiveTemplateId")]
+    public string? SnippetActiveTemplateId { get; set; }
 }
 
 public sealed class SectionConfig
@@ -260,6 +281,48 @@ public sealed class TodoItem
 
     [JsonPropertyName("createdAt")]
     public string CreatedAt { get; set; } = string.Empty;
+}
+
+public sealed class SnippetTemplate
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("isFavorite")]
+    public bool IsFavorite { get; set; }
+
+    [JsonPropertyName("steps")]
+    public List<SnippetStep> Steps { get; set; } = new();
+
+    public SnippetTemplate Clone() => new()
+    {
+        Id = Id,
+        Name = Name,
+        IsFavorite = IsFavorite,
+        Steps = Steps?.Select(s => s.Clone()).ToList() ?? new List<SnippetStep>(),
+    };
+}
+
+public sealed class SnippetStep
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("note")]
+    public string Note { get; set; } = string.Empty;
+
+    [JsonPropertyName("command")]
+    public string Command { get; set; } = string.Empty;
+
+    public SnippetStep Clone() => new()
+    {
+        Id = Id,
+        Note = Note,
+        Command = Command,
+    };
 }
 
 public static class InputValidator

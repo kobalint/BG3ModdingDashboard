@@ -1,0 +1,1177 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using BG3ModdingDashboard.Models;
+using BG3ModdingDashboard.Services;
+
+namespace BG3ModdingDashboard.Views;
+
+public partial class SnippetPadWindow : Window
+{
+    private readonly DashboardConfig _config;
+    private readonly ConfigService _configService;
+    private readonly Action? _onConfigMutated;
+    private readonly DispatcherTimer _boundsSaveTimer;
+    private readonly DispatcherTimer _statusResetTimer;
+
+    private readonly List<TemplateOptionViewModel> _templateOptions = new();
+    private string? _activeTemplateId;
+    private string? _editingStepId;
+    private bool _isCreatingTemplate;
+    private bool _suppressSelectionChanged;
+    private bool _suppressBoundsPersistence;
+
+    private sealed class TemplateOptionViewModel : INotifyPropertyChanged
+    {
+        private readonly SnippetTemplate _template;
+
+        public TemplateOptionViewModel(SnippetTemplate template)
+        {
+            _template = template;
+        }
+
+        public string Id => _template.Id;
+        public string Name => _template.Name;
+        public bool IsFavorite => _template.IsFavorite;
+        public string StarGlyph => _template.IsFavorite ? "★" : "☆";
+        public Brush StarBrush => _template.IsFavorite
+            ? new SolidColorBrush(Color.FromRgb(0xE7, 0xC2, 0x75))
+            : new SolidColorBrush(Color.FromRgb(0x88, 0x92, 0xAA));
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void NotifyChanged()
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Name)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsFavorite)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StarGlyph)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StarBrush)));
+        }
+    }
+
+    public SnippetPadWindow(
+        DashboardConfig config,
+        ConfigService configService,
+        Action? onConfigMutated = null)
+    {
+        InitializeComponent();
+
+        _config = config ?? throw new ArgumentNullException(nameof(config));
+        _configService = configService ?? throw new ArgumentNullException(nameof(configService));
+        _onConfigMutated = onConfigMutated;
+
+        _boundsSaveTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(350),
+        };
+        _boundsSaveTimer.Tick += (_, _) =>
+        {
+            _boundsSaveTimer.Stop();
+            PersistBounds();
+        };
+
+        _statusResetTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(1500),
+        };
+        _statusResetTimer.Tick += (_, _) =>
+        {
+            _statusResetTimer.Stop();
+            UpdateDefaultStatusText();
+        };
+
+        Closing += (_, _) =>
+        {
+            _boundsSaveTimer.Stop();
+            _statusResetTimer.Stop();
+            PersistBounds();
+        };
+
+        RestoreWindowBounds();
+        Topmost = _config.Settings.SnippetWindowTopmost;
+
+        ApplyVisualTheme();
+        RefreshTemplateSelector();
+        RenderFavoritesBar();
+        RenderSteps();
+    }
+
+    public void ApplyVisualTheme()
+    {
+        var glass = _config.Settings.GlassTheme;
+        var opacity = Math.Clamp(_config.Settings.GlassOpacity, 0.25, 0.95);
+        var alpha = (byte)Math.Round(opacity * 255);
+
+        if (glass)
+        {
+            PadShellBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 14, 18, 28));
+            PadShellBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(120, 255, 255, 255));
+            PadHeaderBorder.Background = new SolidColorBrush(Color.FromArgb((byte)Math.Min(255, alpha + 20), 16, 20, 32));
+            AddStepPanelBorder.Background = new SolidColorBrush(Color.FromArgb((byte)Math.Min(255, alpha + 24), 12, 16, 26));
+        }
+        else
+        {
+            PadShellBorder.Background = new SolidColorBrush(Color.FromArgb(0xEC, 0x12, 0x16, 0x22));
+            PadShellBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x68, 0xD4, 0xA8, 0x53));
+            PadHeaderBorder.Background = new SolidColorBrush(Color.FromArgb(0xF2, 0x0E, 0x11, 0x1A));
+            AddStepPanelBorder.Background = new SolidColorBrush(Color.FromArgb(0xF2, 0x0E, 0x11, 0x1A));
+        }
+
+        PinTopmostBtn.Foreground = Topmost
+            ? (Brush)FindResource("GoldBrightBrush")
+            : (Brush)FindResource("TextMutedBrush");
+        PinTopmostBtn.Background = Topmost
+            ? (Brush)FindResource("GoldSoftBrush")
+            : Brushes.Transparent;
+    }
+
+    private void RestoreWindowBounds()
+    {
+        _suppressBoundsPersistence = true;
+        try
+        {
+            var virtualScreen = ScreenBoundsHelper.GetVirtualScreenDip();
+            var workArea = SystemParameters.WorkArea;
+
+            var targetW = _config.Settings.SnippetWindowWidth is > 270 ? _config.Settings.SnippetWindowWidth.Value : 350;
+            var targetH = _config.Settings.SnippetWindowHeight is > 330 ? _config.Settings.SnippetWindowHeight.Value : 580;
+            var targetLeft = _config.Settings.SnippetWindowLeft ?? (workArea.Right - targetW - 24);
+            var targetTop = _config.Settings.SnippetWindowTop ?? (workArea.Top + Math.Max(16, (workArea.Height - targetH) / 2.0));
+
+            var clamped = ScreenBoundsHelper.ClampPositionToVisibleArea(
+                targetLeft,
+                targetTop,
+                targetW,
+                targetH,
+                virtualScreen,
+                workArea);
+
+            Width = Math.Max(MinWidth, targetW);
+            Height = Math.Max(MinHeight, targetH);
+            Left = clamped.X;
+            Top = clamped.Y;
+        }
+        finally
+        {
+            _suppressBoundsPersistence = false;
+        }
+    }
+
+    private void PersistBounds()
+    {
+        if (_suppressBoundsPersistence) return;
+        if (ActualWidth > 120 && ActualHeight > 120)
+        {
+            _configService.UpdateSnippetWindowBounds(_config, Left, Top, ActualWidth, ActualHeight);
+        }
+        else if (Width > 120 && Height > 120)
+        {
+            _configService.UpdateSnippetWindowBounds(_config, Left, Top, Width, Height);
+        }
+    }
+
+    private void OnWindowLocationChanged(object? sender, EventArgs e)
+    {
+        if (_suppressBoundsPersistence) return;
+        _boundsSaveTimer.Stop();
+        _boundsSaveTimer.Start();
+    }
+
+    private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_suppressBoundsPersistence) return;
+        _boundsSaveTimer.Stop();
+        _boundsSaveTimer.Start();
+    }
+
+    private void OnHeaderMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (IsInsideInteractiveControl(e.OriginalSource as DependencyObject)) return;
+        if (e.LeftButton == MouseButtonState.Pressed)
+        {
+            TryDragWindow();
+        }
+    }
+
+    private void OnPadBackgroundMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (IsInsideInteractiveControl(e.OriginalSource as DependencyObject)) return;
+        if (e.LeftButton == MouseButtonState.Pressed)
+        {
+            TryDragWindow();
+        }
+    }
+
+    private void TryDragWindow()
+    {
+        try
+        {
+            DragMove();
+            PersistBounds();
+        }
+        catch
+        {
+            // Ignore cancelled drag.
+        }
+    }
+
+    private static bool IsInsideInteractiveControl(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is Button or TextBox or ComboBox or ScrollBar or Thumb) return true;
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
+    private void OnResizeThumbDragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (sender is not Thumb thumb) return;
+        var edge = thumb.Tag as string ?? string.Empty;
+
+        var newLeft = Left;
+        var newTop = Top;
+        var newWidth = Width;
+        var newHeight = Height;
+
+        if (edge.Contains("Right", StringComparison.Ordinal))
+        {
+            newWidth = Math.Max(MinWidth, Width + e.HorizontalChange);
+        }
+        if (edge.Contains("Bottom", StringComparison.Ordinal))
+        {
+            newHeight = Math.Max(MinHeight, Height + e.VerticalChange);
+        }
+        if (edge.Contains("Left", StringComparison.Ordinal))
+        {
+            var candidateWidth = Math.Max(MinWidth, Width - e.HorizontalChange);
+            newLeft += Width - candidateWidth;
+            newWidth = candidateWidth;
+        }
+        if (edge.Contains("Top", StringComparison.Ordinal))
+        {
+            var candidateHeight = Math.Max(MinHeight, Height - e.VerticalChange);
+            newTop += Height - candidateHeight;
+            newHeight = candidateHeight;
+        }
+
+        Left = newLeft;
+        Top = newTop;
+        Width = newWidth;
+        Height = newHeight;
+    }
+
+    private void OnTogglePinClick(object sender, RoutedEventArgs e)
+    {
+        Topmost = !Topmost;
+        _configService.UpdateSnippetWindowTopmost(_config, Topmost);
+        ApplyVisualTheme();
+        _onConfigMutated?.Invoke();
+    }
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
+    private SnippetTemplate? GetActiveTemplate()
+    {
+        _config.SnippetTemplates ??= new List<SnippetTemplate>();
+        if (string.IsNullOrWhiteSpace(_activeTemplateId))
+        {
+            return _config.SnippetTemplates.FirstOrDefault();
+        }
+        return _config.SnippetTemplates.FirstOrDefault(t => t.Id == _activeTemplateId)
+            ?? _config.SnippetTemplates.FirstOrDefault();
+    }
+
+    private void RefreshTemplateSelector()
+    {
+        _config.SnippetTemplates ??= new List<SnippetTemplate>();
+
+        var targetId = _activeTemplateId ?? _config.Settings.SnippetActiveTemplateId;
+        var active = _config.SnippetTemplates.FirstOrDefault(t => t.Id == targetId)
+            ?? _config.SnippetTemplates.FirstOrDefault();
+        _activeTemplateId = active?.Id;
+
+        _suppressSelectionChanged = true;
+        try
+        {
+            _templateOptions.Clear();
+            foreach (var tpl in _config.SnippetTemplates)
+            {
+                _templateOptions.Add(new TemplateOptionViewModel(tpl));
+            }
+
+            TemplateComboBox.ItemsSource = null;
+            TemplateComboBox.ItemsSource = _templateOptions;
+            TemplateComboBox.SelectedItem = _templateOptions.FirstOrDefault(o => o.Id == _activeTemplateId);
+        }
+        finally
+        {
+            _suppressSelectionChanged = false;
+        }
+
+        UpdateTemplateActionButtonsState();
+    }
+
+    private void UpdateTemplateActionButtonsState()
+    {
+        var active = GetActiveTemplate();
+        var hasActive = active is not null;
+
+        TemplateComboBox.IsEnabled = _config.SnippetTemplates.Count > 0;
+        FavoriteToggleButton.IsEnabled = hasActive;
+        RenameTemplateButton.IsEnabled = hasActive;
+        DeleteTemplateButton.IsEnabled = hasActive;
+        CopyAllStepsButton.IsEnabled = hasActive && active!.Steps.Count > 0;
+        AddStepButton.IsEnabled = hasActive;
+        NewStepNoteBox.IsEnabled = hasActive;
+        NewStepCommandBox.IsEnabled = hasActive;
+
+        if (active is not null && active.IsFavorite)
+        {
+            FavoriteToggleGlyph.Text = "★";
+            FavoriteToggleButton.Foreground = (Brush)FindResource("GoldBrightBrush");
+            FavoriteToggleButton.Background = (Brush)FindResource("GoldSoftBrush");
+            FavoriteToggleButton.BorderBrush = (Brush)FindResource("GoldAccentBrush");
+        }
+        else
+        {
+            FavoriteToggleGlyph.Text = "☆";
+            FavoriteToggleButton.Foreground = (Brush)FindResource("TextMutedBrush");
+            FavoriteToggleButton.Background = Brushes.Transparent;
+            FavoriteToggleButton.BorderBrush = Brushes.Transparent;
+        }
+    }
+
+    private void OnTemplateSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSelectionChanged) return;
+        if (TemplateComboBox.SelectedItem is not TemplateOptionViewModel opt) return;
+
+        SelectTemplate(opt.Id);
+    }
+
+    private void SelectTemplate(string templateId)
+    {
+        _activeTemplateId = templateId;
+        _editingStepId = null;
+        _configService.UpdateSnippetActiveTemplate(_config, templateId);
+
+        _suppressSelectionChanged = true;
+        try
+        {
+            TemplateComboBox.SelectedItem = _templateOptions.FirstOrDefault(o => o.Id == templateId);
+        }
+        finally
+        {
+            _suppressSelectionChanged = false;
+        }
+
+        UpdateTemplateActionButtonsState();
+        RenderFavoritesBar();
+        RenderSteps();
+        _onConfigMutated?.Invoke();
+    }
+
+    private void OnDropdownItemStarPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button btn || btn.Tag is not string templateId) return;
+
+        var tpl = _config.SnippetTemplates.FirstOrDefault(t => t.Id == templateId);
+        if (tpl is null) return;
+
+        _configService.SetSnippetTemplateFavorite(_config, tpl.Id, !tpl.IsFavorite);
+        var opt = _templateOptions.FirstOrDefault(o => o.Id == tpl.Id);
+        opt?.NotifyChanged();
+
+        UpdateTemplateActionButtonsState();
+        RenderFavoritesBar();
+        _onConfigMutated?.Invoke();
+    }
+
+    private void OnToggleCurrentFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        var active = GetActiveTemplate();
+        if (active is null) return;
+
+        _configService.SetSnippetTemplateFavorite(_config, active.Id, !active.IsFavorite);
+        var opt = _templateOptions.FirstOrDefault(o => o.Id == active.Id);
+        opt?.NotifyChanged();
+
+        UpdateTemplateActionButtonsState();
+        RenderFavoritesBar();
+        ShowTransientStatus(active.IsFavorite ? "★ Kedvencekhez adva" : "Eltávolítva a kedvencekből");
+        _onConfigMutated?.Invoke();
+    }
+
+    private void OnNewTemplateClick(object sender, RoutedEventArgs e)
+    {
+        _isCreatingTemplate = true;
+        TemplateNameInput.Text = string.Empty;
+        TemplateNameEditorBar.Visibility = Visibility.Visible;
+        TemplateNameInput.Focus();
+    }
+
+    private void OnRenameTemplateClick(object sender, RoutedEventArgs e)
+    {
+        var active = GetActiveTemplate();
+        if (active is null) return;
+
+        _isCreatingTemplate = false;
+        TemplateNameInput.Text = active.Name;
+        TemplateNameEditorBar.Visibility = Visibility.Visible;
+        TemplateNameInput.Focus();
+        TemplateNameInput.SelectAll();
+    }
+
+    private void OnTemplateNameInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            SaveTemplateNameEditor();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            TemplateNameEditorBar.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnSaveTemplateNameClick(object sender, RoutedEventArgs e) => SaveTemplateNameEditor();
+
+    private void OnCancelTemplateNameClick(object sender, RoutedEventArgs e)
+    {
+        TemplateNameEditorBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void SaveTemplateNameEditor()
+    {
+        var name = TemplateNameInput.Text?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(name))
+        {
+            ShowTransientStatus("Adj meg egy nevet a sablonnak!", isError: true);
+            TemplateNameInput.Focus();
+            return;
+        }
+
+        if (_isCreatingTemplate)
+        {
+            var created = _configService.AddSnippetTemplate(_config, name, isFavorite: true);
+            _activeTemplateId = created.Id;
+            ShowTransientStatus($"✓ Sablon létrehozva: {created.Name}");
+        }
+        else
+        {
+            var active = GetActiveTemplate();
+            if (active is not null)
+            {
+                _configService.RenameSnippetTemplate(_config, active.Id, name);
+                ShowTransientStatus("✓ Sablon átnevezve");
+            }
+        }
+
+        TemplateNameEditorBar.Visibility = Visibility.Collapsed;
+        RefreshTemplateSelector();
+        RenderFavoritesBar();
+        RenderSteps();
+        _onConfigMutated?.Invoke();
+    }
+
+    private void OnDeleteTemplateClick(object sender, RoutedEventArgs e)
+    {
+        var active = GetActiveTemplate();
+        if (active is null) return;
+
+        var res = MessageBox.Show(
+            this,
+            $"Biztosan törlöd a(z) „{active.Name}” sablont ({active.Steps.Count} sor)?",
+            "Sablon törlése",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (res != MessageBoxResult.Yes) return;
+
+        _configService.DeleteSnippetTemplate(_config, active.Id);
+        _activeTemplateId = _config.Settings.SnippetActiveTemplateId;
+        _editingStepId = null;
+
+        RefreshTemplateSelector();
+        RenderFavoritesBar();
+        RenderSteps();
+        ShowTransientStatus("Sablon törölve");
+        _onConfigMutated?.Invoke();
+    }
+
+    private void RenderFavoritesBar()
+    {
+        FavoritesWrapPanel.Children.Clear();
+        var favorites = (_config.SnippetTemplates ?? new List<SnippetTemplate>())
+            .Where(t => t.IsFavorite)
+            .ToList();
+
+        if (favorites.Count == 0)
+        {
+            FavoritesBarBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        FavoritesBarBorder.Visibility = Visibility.Visible;
+        var activeId = GetActiveTemplate()?.Id;
+        var goldAccent = (Brush)FindResource("GoldAccentBrush");
+        var goldBright = (Brush)FindResource("GoldBrightBrush");
+        var goldSoft = (Brush)FindResource("GoldSoftBrush");
+        var textSecondary = (Brush)FindResource("TextSecondaryBrush");
+        var borderSubtle = (Brush)FindResource("BorderSubtleBrush");
+
+        foreach (var fav in favorites)
+        {
+            var isCurrent = fav.Id == activeId;
+            var captured = fav;
+
+            var pill = new Button
+            {
+                Margin = new Thickness(0, 0, 5, 5),
+                Padding = new Thickness(8, 3, 8, 3),
+                Cursor = Cursors.Hand,
+                Foreground = isCurrent ? goldBright : textSecondary,
+                Background = isCurrent ? goldSoft : new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
+                BorderBrush = isCurrent ? goldAccent : borderSubtle,
+                BorderThickness = new Thickness(1),
+                ToolTip = $"{captured.Name} ({captured.Steps.Count} sor)",
+                Content = new TextBlock
+                {
+                    Text = $"★ {captured.Name}",
+                    FontSize = 11,
+                    FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal,
+                    MaxWidth = 150,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                },
+                Template = CreatePillButtonTemplate(7),
+            };
+
+            pill.Click += (_, _) => SelectTemplate(captured.Id);
+
+            var ctx = new ContextMenu { Style = (Style)FindResource("DarkContextMenuStyle") };
+            var unfavItem = new MenuItem
+            {
+                Header = "Eltávolítás a kedvencekből",
+                Style = (Style)FindResource("DarkMenuItemStyle"),
+            };
+            unfavItem.Click += (_, _) =>
+            {
+                _configService.SetSnippetTemplateFavorite(_config, captured.Id, false);
+                _templateOptions.FirstOrDefault(o => o.Id == captured.Id)?.NotifyChanged();
+                UpdateTemplateActionButtonsState();
+                RenderFavoritesBar();
+                _onConfigMutated?.Invoke();
+            };
+            ctx.Items.Add(unfavItem);
+            pill.ContextMenu = ctx;
+
+            FavoritesWrapPanel.Children.Add(pill);
+        }
+    }
+
+    private static ControlTemplate CreatePillButtonTemplate(double radius)
+    {
+        var borderFactory = new FrameworkElementFactory(typeof(Border));
+        borderFactory.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
+        borderFactory.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(BorderBrushProperty));
+        borderFactory.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(BorderThicknessProperty));
+        borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
+        borderFactory.SetValue(Border.PaddingProperty, new TemplateBindingExtension(PaddingProperty));
+
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        presenter.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        borderFactory.AppendChild(presenter);
+
+        return new ControlTemplate(typeof(Button)) { VisualTree = borderFactory };
+    }
+
+    private void RenderSteps()
+    {
+        StepsItemsHost.Children.Clear();
+        var active = GetActiveTemplate();
+
+        if (active is null)
+        {
+            var emptyPanel = new StackPanel
+            {
+                Margin = new Thickness(8, 28, 8, 20),
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            emptyPanel.Children.Add(new TextBlock
+            {
+                Text = "Még nincs sablon létrehozva.",
+                FontSize = 13,
+                Foreground = (Brush)FindResource("TextSecondaryBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 10),
+            });
+            var createBtn = new Button
+            {
+                Style = (Style)FindResource("PrimaryButtonStyle"),
+                Content = "+ Új sablon létrehozása",
+                MinHeight = 32,
+                Padding = new Thickness(12, 5, 12, 5),
+                FontSize = 12,
+            };
+            createBtn.Click += OnNewTemplateClick;
+            emptyPanel.Children.Add(createBtn);
+            StepsItemsHost.Children.Add(emptyPanel);
+            UpdateDefaultStatusText();
+            return;
+        }
+
+        if (active.Steps.Count == 0)
+        {
+            StepsItemsHost.Children.Add(new TextBlock
+            {
+                Text = "Ez a sablon még üres.\nAdj hozzá alul parancsokat vagy útvonalakat, és opcionális magyarázatot a sorok fölé.",
+                FontSize = 12,
+                Foreground = (Brush)FindResource("TextMutedBrush"),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(12, 26, 12, 16),
+            });
+            UpdateTemplateActionButtonsState();
+            UpdateDefaultStatusText();
+            return;
+        }
+
+        for (var i = 0; i < active.Steps.Count; i++)
+        {
+            StepsItemsHost.Children.Add(BuildStepElement(active, active.Steps[i], i, active.Steps.Count));
+        }
+
+        UpdateTemplateActionButtonsState();
+        UpdateDefaultStatusText();
+    }
+
+    private UIElement BuildStepElement(SnippetTemplate template, SnippetStep step, int index, int totalCount)
+    {
+        var templateId = template.Id;
+        var stepId = step.Id;
+
+        var container = new StackPanel
+        {
+            Margin = new Thickness(0, 2, 0, 10),
+        };
+
+        // Top row between commands: step index + inline editable note + reorder/edit/delete mini actions
+        var headerGrid = new Grid
+        {
+            Margin = new Thickness(2, 0, 2, 4),
+        };
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var indexBadge = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(36, 212, 168, 83)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(90, 212, 168, 83)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(5, 1, 5, 1),
+            Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = (index + 1).ToString(),
+                FontSize = 10,
+                FontWeight = FontWeights.Bold,
+                Foreground = (Brush)FindResource("GoldBrightBrush"),
+            },
+        };
+        Grid.SetColumn(indexBadge, 0);
+        headerGrid.Children.Add(indexBadge);
+
+        var noteGrid = new Grid
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 4, 0),
+        };
+        var notePlaceholder = new TextBlock
+        {
+            Text = "Magyarázat hozzáadása...",
+            FontSize = 11.5,
+            FontStyle = FontStyles.Italic,
+            Foreground = new SolidColorBrush(Color.FromArgb(145, 130, 140, 165)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(4, 2, 4, 2),
+            Visibility = string.IsNullOrWhiteSpace(step.Note) ? Visibility.Visible : Visibility.Collapsed,
+            IsHitTestVisible = false,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var noteBox = new TextBox
+        {
+            Text = step.Note ?? string.Empty,
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(Color.FromRgb(0xC2, 0xC9, 0xDA)),
+            CaretBrush = (Brush)FindResource("GoldBrightBrush"),
+            SelectionBrush = new SolidColorBrush(Color.FromArgb(85, 212, 168, 83)),
+            Background = Brushes.Transparent,
+            BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(3, 1, 3, 1),
+            TextWrapping = TextWrapping.Wrap,
+            AcceptsReturn = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Kattints a magyarázat szerkesztéséhez",
+        };
+        noteBox.TextChanged += (_, _) =>
+        {
+            notePlaceholder.Visibility = string.IsNullOrEmpty(noteBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        };
+        noteBox.GotKeyboardFocus += (_, _) =>
+        {
+            noteBox.Background = new SolidColorBrush(Color.FromArgb(200, 12, 16, 26));
+            noteBox.BorderBrush = (Brush)FindResource("GoldAccentBrush");
+        };
+        void CommitInlineNote()
+        {
+            noteBox.Background = Brushes.Transparent;
+            noteBox.BorderBrush = Brushes.Transparent;
+            var latestNote = (noteBox.Text ?? string.Empty).Trim();
+            if (latestNote != (step.Note ?? string.Empty))
+            {
+                _configService.UpdateSnippetStep(_config, templateId, stepId, latestNote, step.Command);
+                _onConfigMutated?.Invoke();
+            }
+        }
+        noteBox.LostKeyboardFocus += (_, _) => CommitInlineNote();
+        noteBox.KeyDown += (_, ev) =>
+        {
+            if (ev.Key == Key.Enter)
+            {
+                ev.Handled = true;
+                CommitInlineNote();
+                Keyboard.ClearFocus();
+            }
+            else if (ev.Key == Key.Escape)
+            {
+                ev.Handled = true;
+                noteBox.Text = step.Note ?? string.Empty;
+                Keyboard.ClearFocus();
+            }
+        };
+        noteGrid.Children.Add(notePlaceholder);
+        noteGrid.Children.Add(noteBox);
+        Grid.SetColumn(noteGrid, 1);
+        headerGrid.Children.Add(noteGrid);
+
+        var actionsPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        Button CreateMiniAction(string text, string tip, bool isDanger, Action onClick)
+        {
+            var b = new Button
+            {
+                Style = (Style)FindResource("IconSquareButtonStyle"),
+                Width = 20,
+                Height = 20,
+                Margin = new Thickness(1, 0, 0, 0),
+                ToolTip = tip,
+                Content = new TextBlock
+                {
+                    Text = text,
+                    FontSize = 10.5,
+                    Margin = new Thickness(0, -1, 0, 0),
+                    Foreground = isDanger
+                        ? (Brush)FindResource("DangerBrush")
+                        : (Brush)FindResource("TextMutedBrush"),
+                },
+            };
+            b.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                onClick();
+            };
+            return b;
+        }
+
+        if (index > 0)
+        {
+            actionsPanel.Children.Add(CreateMiniAction("↑", "Feljebb", false, () =>
+            {
+                _configService.MoveSnippetStep(_config, templateId, stepId, -1);
+                RenderSteps();
+                _onConfigMutated?.Invoke();
+            }));
+        }
+        if (index < totalCount - 1)
+        {
+            actionsPanel.Children.Add(CreateMiniAction("↓", "Lejjebb", false, () =>
+            {
+                _configService.MoveSnippetStep(_config, templateId, stepId, 1);
+                RenderSteps();
+                _onConfigMutated?.Invoke();
+            }));
+        }
+        actionsPanel.Children.Add(CreateMiniAction("✎", "Parancs szerkesztése", false, () =>
+        {
+            _editingStepId = _editingStepId == stepId ? null : stepId;
+            RenderSteps();
+        }));
+        actionsPanel.Children.Add(CreateMiniAction("×", "Sor törlése", true, () =>
+        {
+            _configService.DeleteSnippetStep(_config, templateId, stepId);
+            if (_editingStepId == stepId) _editingStepId = null;
+            RenderFavoritesBar();
+            RenderSteps();
+            _onConfigMutated?.Invoke();
+        }));
+
+        Grid.SetColumn(actionsPanel, 2);
+        headerGrid.Children.Add(actionsPanel);
+        container.Children.Add(headerGrid);
+
+        // Coding block (or inline command editor)
+        if (_editingStepId == stepId)
+        {
+            var editBox = new TextBox
+            {
+                Style = (Style)FindResource("DarkTextBoxStyle"),
+                FontFamily = (FontFamily)FindResource("MonoFont"),
+                FontSize = 11.5,
+                Text = step.Command,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalContentAlignment = VerticalAlignment.Top,
+                Padding = new Thickness(8, 6, 8, 6),
+                MinHeight = 46,
+            };
+
+            var editFooter = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 5, 0, 0),
+            };
+
+            var cancelBtn = new Button
+            {
+                Style = (Style)FindResource("GhostButtonStyle"),
+                Content = "Mégse",
+                MinHeight = 26,
+                Padding = new Thickness(9, 2, 9, 2),
+                FontSize = 11,
+                Margin = new Thickness(0, 0, 5, 0),
+            };
+            cancelBtn.Click += (_, _) =>
+            {
+                _editingStepId = null;
+                RenderSteps();
+            };
+
+            var saveBtn = new Button
+            {
+                Style = (Style)FindResource("PrimaryButtonStyle"),
+                Content = "Mentés",
+                MinHeight = 26,
+                Padding = new Thickness(10, 2, 10, 2),
+                FontSize = 11,
+            };
+            void SaveCommandEdit()
+            {
+                var updated = editBox.Text?.Trim() ?? string.Empty;
+                if (string.IsNullOrEmpty(updated))
+                {
+                    ShowTransientStatus("A parancs nem lehet üres!", isError: true);
+                    return;
+                }
+                _configService.UpdateSnippetStep(_config, templateId, stepId, noteBox.Text?.Trim(), updated);
+                _editingStepId = null;
+                RenderSteps();
+                ShowTransientStatus("✓ Parancs frissítve");
+                _onConfigMutated?.Invoke();
+            }
+            saveBtn.Click += (_, _) => SaveCommandEdit();
+            editBox.PreviewKeyDown += (_, ev) =>
+            {
+                if (ev.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
+                {
+                    ev.Handled = true;
+                    SaveCommandEdit();
+                }
+                else if (ev.Key == Key.Escape)
+                {
+                    ev.Handled = true;
+                    _editingStepId = null;
+                    RenderSteps();
+                }
+            };
+
+            editFooter.Children.Add(cancelBtn);
+            editFooter.Children.Add(saveBtn);
+            container.Children.Add(editBox);
+            container.Children.Add(editFooter);
+            editBox.Loaded += (_, _) =>
+            {
+                editBox.Focus();
+                editBox.CaretIndex = editBox.Text.Length;
+            };
+        }
+        else
+        {
+            var codeDefaultBorder = new SolidColorBrush(Color.FromRgb(0x2A, 0x39, 0x54));
+            var codeHoverBorder = new SolidColorBrush(Color.FromArgb(170, 212, 168, 83));
+            var codeCopiedBorder = (Brush)FindResource("SuccessBrush");
+            var stripDefault = (Brush)FindResource("GoldAccentBrush");
+            var stripCopied = (Brush)FindResource("SuccessBrush");
+
+            var accentStrip = new Border
+            {
+                Width = 3.5,
+                Background = stripDefault,
+            };
+
+            var codeText = new TextBlock
+            {
+                Text = step.Command,
+                FontFamily = (FontFamily)FindResource("MonoFont"),
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xDC, 0xEA, 0xFF)),
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var copyLabel = new TextBlock
+            {
+                Text = "Másol",
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = (Brush)FindResource("GoldBrightBrush"),
+            };
+
+            var copyBtn = new Button
+            {
+                Padding = new Thickness(7, 2, 7, 2),
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = new SolidColorBrush(Color.FromArgb(26, 212, 168, 83)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(95, 212, 168, 83)),
+                BorderThickness = new Thickness(1),
+                Content = copyLabel,
+                Template = CreatePillButtonTemplate(6),
+                ToolTip = "Másolás vágólapra",
+            };
+
+            var codeInnerGrid = new Grid { Margin = new Thickness(10, 8, 8, 8) };
+            codeInnerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            codeInnerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(codeText, 0);
+            Grid.SetColumn(copyBtn, 1);
+            codeInnerGrid.Children.Add(codeText);
+            codeInnerGrid.Children.Add(copyBtn);
+
+            var blockGrid = new Grid();
+            blockGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            blockGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(accentStrip, 0);
+            Grid.SetColumn(codeInnerGrid, 1);
+            blockGrid.Children.Add(accentStrip);
+            blockGrid.Children.Add(codeInnerGrid);
+
+            var codeBlockBorder = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x08, 0x0C, 0x14)),
+                BorderBrush = codeDefaultBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                ClipToBounds = true,
+                Cursor = Cursors.Hand,
+                ToolTip = "Kattints a parancs vágólapra másolásához",
+                Child = blockGrid,
+            };
+
+            var isFlashing = false;
+
+            codeBlockBorder.MouseEnter += (_, _) =>
+            {
+                if (!isFlashing)
+                {
+                    codeBlockBorder.BorderBrush = codeHoverBorder;
+                }
+            };
+            codeBlockBorder.MouseLeave += (_, _) =>
+            {
+                if (!isFlashing)
+                {
+                    codeBlockBorder.BorderBrush = codeDefaultBorder;
+                }
+            };
+
+            async void TriggerCopy()
+            {
+                if (!TryCopyToClipboard(step.Command))
+                {
+                    ShowTransientStatus("Nem sikerült a vágólapra másolni.", isError: true);
+                    return;
+                }
+
+                isFlashing = true;
+                codeBlockBorder.BorderBrush = codeCopiedBorder;
+                accentStrip.Background = stripCopied;
+                copyLabel.Text = "✓";
+                copyLabel.Foreground = (Brush)FindResource("SuccessBrush");
+                copyBtn.Background = (Brush)FindResource("SuccessSoftBrush");
+                copyBtn.BorderBrush = codeCopiedBorder;
+                ShowTransientStatus("✓ Vágólapra másolva!");
+
+                await Task.Delay(1100);
+                isFlashing = false;
+                codeBlockBorder.BorderBrush = codeBlockBorder.IsMouseOver ? codeHoverBorder : codeDefaultBorder;
+                accentStrip.Background = stripDefault;
+                copyLabel.Text = "Másol";
+                copyLabel.Foreground = (Brush)FindResource("GoldBrightBrush");
+                copyBtn.Background = new SolidColorBrush(Color.FromArgb(26, 212, 168, 83));
+                copyBtn.BorderBrush = new SolidColorBrush(Color.FromArgb(95, 212, 168, 83));
+            }
+
+            copyBtn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                TriggerCopy();
+            };
+            codeBlockBorder.MouseLeftButtonUp += (_, ev) =>
+            {
+                if (ev.OriginalSource is DependencyObject dep && IsInsideButton(dep)) return;
+                ev.Handled = true;
+                TriggerCopy();
+            };
+
+            container.Children.Add(codeBlockBorder);
+        }
+
+        return container;
+    }
+
+    private static bool IsInsideButton(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is Button) return true;
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
+    private static bool TryCopyToClipboard(string text)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                Clipboard.SetDataObject(text, true);
+                return true;
+            }
+            catch (COMException)
+            {
+                System.Threading.Thread.Sleep(25);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private void OnNewStepInputChanged(object sender, TextChangedEventArgs e)
+    {
+        NewStepNotePlaceholder.Visibility = string.IsNullOrEmpty(NewStepNoteBox.Text)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        NewStepCommandPlaceholder.Visibility = string.IsNullOrEmpty(NewStepCommandBox.Text)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void OnNewStepCommandPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            AddStepFromInputs();
+        }
+    }
+
+    private void OnAddStepClick(object sender, RoutedEventArgs e) => AddStepFromInputs();
+
+    private void AddStepFromInputs()
+    {
+        var active = GetActiveTemplate();
+        if (active is null) return;
+
+        var cmd = NewStepCommandBox.Text?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(cmd))
+        {
+            ShowTransientStatus("Írd be a parancsot vagy útvonalat!", isError: true);
+            NewStepCommandBox.Focus();
+            return;
+        }
+
+        var note = NewStepNoteBox.Text?.Trim() ?? string.Empty;
+        _configService.AddSnippetStep(_config, active.Id, note, cmd);
+
+        NewStepNoteBox.Text = string.Empty;
+        NewStepCommandBox.Text = string.Empty;
+        RenderFavoritesBar();
+        RenderSteps();
+        StepsScrollViewer.ScrollToBottom();
+        ShowTransientStatus("✓ Sor hozzáadva");
+        _onConfigMutated?.Invoke();
+    }
+
+    private void OnCopyAllStepsClick(object sender, RoutedEventArgs e)
+    {
+        var active = GetActiveTemplate();
+        if (active is null || active.Steps.Count == 0) return;
+
+        var combined = string.Join(Environment.NewLine, active.Steps.Select(s => s.Command));
+        if (TryCopyToClipboard(combined))
+        {
+            ShowTransientStatus($"✓ Összes ({active.Steps.Count} sor) másolva!");
+        }
+        else
+        {
+            ShowTransientStatus("Nem sikerült a vágólapra másolni.", isError: true);
+        }
+    }
+
+    private void UpdateDefaultStatusText()
+    {
+        var active = GetActiveTemplate();
+        PadStatusText.Foreground = (Brush)FindResource("TextMutedBrush");
+        PadStatusText.Text = active is null
+            ? "Nincs aktív sablon"
+            : $"{active.Steps.Count} parancs / sor";
+    }
+
+    private void ShowTransientStatus(string message, bool isError = false)
+    {
+        PadStatusText.Foreground = isError
+            ? (Brush)FindResource("DangerBrush")
+            : (Brush)FindResource("SuccessBrush");
+        PadStatusText.Text = message;
+        _statusResetTimer.Stop();
+        _statusResetTimer.Start();
+    }
+}

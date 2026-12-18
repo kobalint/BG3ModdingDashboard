@@ -279,6 +279,29 @@
                                     </StackPanel>
                                 </Button>
 
+                                <Button x:Name="SnippetsPadButton"
+                                        Style="{StaticResource GhostButtonStyle}"
+                                        Margin="0,3,7,3"
+                                        MinHeight="34"
+                                        Padding="10,5"
+                                        ToolTip="Parancs &amp; Sablon Gyűjtő ablak (Ctrl+K)"
+                                        Click="OnToggleSnippetPadClick">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Data="M4 6 A2 2 0 0 1 6 4 H18 A2 2 0 0 1 20 6 V18 A2 2 0 0 1 18 20 H6 A2 2 0 0 1 4 18 Z M8 9 L11 12 L8 15 M12.5 15 H16"
+                                              Width="13"
+                                              Height="13"
+                                              Stretch="Uniform"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              StrokeThickness="1.8"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"
+                                              StrokeLineJoin="Round"
+                                              Margin="0,0,6,0"
+                                              VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="SnippetsPadLabelText" Text="Parancsok" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+
                                 <Button x:Name="UpdateCheckButton"
                                         Style="{StaticResource GhostButtonStyle}"
                                         Margin="0,3,7,3"
@@ -286,7 +309,7 @@
                                         Padding="9,5"
                                         ToolTip="GitHub frissítés ellenőrzése (jobb klikk: induláskori frissítés kapcsolása)"
                                         Click="OnCheckUpdateClick">
-                                    <TextBlock x:Name="VersionBadgeText" Text="v1.2.1" FontSize="11.5" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="VersionBadgeText" Text="v1.3.0" FontSize="11.5" FontWeight="SemiBold"/>
                                 </Button>
 
                                 <Button x:Name="SettingsButton"
@@ -636,6 +659,23 @@
 
                     <!-- Dock Utility Buttons -->
                     <StackPanel x:Name="DockUtilitiesHost" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <Button x:Name="DockSnippetsBtn"
+                                Style="{StaticResource IconSquareButtonStyle}"
+                                Width="32"
+                                Height="32"
+                                Margin="2"
+                                Click="OnToggleSnippetPadClick">
+                            <Path Data="M4 6 A2 2 0 0 1 6 4 H18 A2 2 0 0 1 20 6 V18 A2 2 0 0 1 18 20 H6 A2 2 0 0 1 4 18 Z M8 9 L11 12 L8 15 M12.5 15 H16"
+                                  Width="14"
+                                  Height="14"
+                                  Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.7"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"/>
+                        </Button>
+
                         <Button x:Name="DockTopmostBtn"
                                 Style="{StaticResource IconSquareButtonStyle}"
                                 Width="32"

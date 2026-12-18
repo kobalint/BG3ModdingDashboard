@@ -41,6 +41,7 @@ public partial class MainWindow : Window
     private Point _dragStartPoint;
     private string? _dragCandidateCardId;
     private UIElement? _dockHoverTarget;
+    private SnippetPadWindow? _snippetPadWindow;
 
     public MainWindow() : this(null, true)
     {
@@ -83,6 +84,7 @@ public partial class MainWindow : Window
         Closing += (_, _) =>
         {
             HideDockHoverLabel();
+            _snippetPadWindow?.Close();
             _notesSaveTimer.Stop();
             _boundsSaveTimer.Stop();
             FlushNotesSave();
@@ -247,6 +249,19 @@ public partial class MainWindow : Window
         DockTopmostBtn.Background = _config.Settings.AlwaysOnTop
             ? (Brush)FindResource("GoldSoftBrush")
             : Brushes.Transparent;
+
+        var padOpen = _snippetPadWindow is { IsVisible: true };
+        StyleToggle(SnippetsPadButton, padOpen);
+        DockSnippetsBtn.Foreground = padOpen
+            ? (Brush)FindResource("GoldBrightBrush")
+            : (Brush)FindResource("TextMutedBrush");
+        DockSnippetsBtn.Background = padOpen
+            ? (Brush)FindResource("GoldSoftBrush")
+            : Brushes.Transparent;
+        DockSnippetsBtn.BorderBrush = padOpen
+            ? (Brush)FindResource("GoldAccentBrush")
+            : Brushes.Transparent;
+        _snippetPadWindow?.ApplyVisualTheme();
     }
 
     private void ApplyNotesDrawerVisibility()
@@ -364,6 +379,7 @@ public partial class MainWindow : Window
         SearchBoxContainer.Width = veryNarrow ? Math.Max(140, w - 70) : narrow ? 190 : 240;
         LaunchAllLabelText.Text = narrow ? "Indítás" : "Minden indítása";
         ToggleNotesLabelText.Text = narrow ? "TODO" : "Jegyzetek & TODO";
+        SnippetsPadLabelText.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
         NotesDrawer.Width = w < 860 ? 285 : 360;
 
         if (!_suppressBoundsPersistence && !_config.Settings.DockMode && !_isCustomMaximized)
@@ -895,6 +911,7 @@ public partial class MainWindow : Window
             element.MouseLeave += (_, _) => HideDockHoverLabel(element);
         }
 
+        Attach(DockSnippetsBtn, "Parancs & Sablon Gyűjtő", "Ctrl+K");
         Attach(DockTopmostBtn, "Mindig felül");
         Attach(DockGlassBtn, "Átlátszó üveg dizájn", "Ctrl+G");
         Attach(DockSettingsBtn, "Beállítások", "Átlátszóság, dokk pozíció");
@@ -1107,6 +1124,10 @@ public partial class MainWindow : Window
         launchAllItem.Click += (_, _) => OnLaunchAllClick(this, new RoutedEventArgs());
         menu.Items.Add(launchAllItem);
 
+        var snippetsItem = new MenuItem { Header = "Parancs & Sablon Gyűjtő (Ctrl+K)", Style = itemStyle };
+        snippetsItem.Click += (_, _) => OnToggleSnippetPadClick(this, new RoutedEventArgs());
+        menu.Items.Add(snippetsItem);
+
         var addCardItem = new MenuItem { Header = "+ Új gomb hozzáadása", Style = itemStyle };
         addCardItem.Click += (_, _) => OpenAddCardDialog(null);
         menu.Items.Add(addCardItem);
@@ -1138,6 +1159,68 @@ public partial class MainWindow : Window
     }
 
     // Topbar Mode Toggles
+    private void OnToggleSnippetPadClick(object sender, RoutedEventArgs e)
+    {
+        if (_snippetPadWindow is not null)
+        {
+            _snippetPadWindow.Close();
+            return;
+        }
+
+        _snippetPadWindow = new SnippetPadWindow(_config, _configService);
+
+        if (_config.Settings.SnippetWindowLeft is null || _config.Settings.SnippetWindowTop is null)
+        {
+            var workArea = ScreenBoundsHelper.GetMonitorWorkAreaDip(this);
+            var padW = _snippetPadWindow.Width;
+            var padH = _snippetPadWindow.Height;
+
+            double desiredLeft;
+            double desiredTop;
+            if (_config.Settings.DockMode)
+            {
+                var edge = DockEdges.Normalize(_config.Settings.DockEdge);
+                desiredLeft = edge switch
+                {
+                    DockEdges.Left => Left + ActualWidth + 12,
+                    DockEdges.Right => Left - padW - 12,
+                    _ => Left + Math.Max(0, ActualWidth - padW),
+                };
+                desiredTop = edge switch
+                {
+                    DockEdges.Bottom => Top - padH - 12,
+                    DockEdges.Left or DockEdges.Right => Top,
+                    _ => Top + ActualHeight + 12,
+                };
+            }
+            else
+            {
+                desiredLeft = workArea.Right - padW - 24;
+                desiredTop = workArea.Top + Math.Max(20, (workArea.Height - padH) / 2.0);
+            }
+
+            var clamped = ScreenBoundsHelper.ClampPositionToVisibleArea(
+                desiredLeft,
+                desiredTop,
+                padW,
+                padH,
+                ScreenBoundsHelper.GetVirtualScreenDip(),
+                workArea);
+            _snippetPadWindow.Left = clamped.X;
+            _snippetPadWindow.Top = clamped.Y;
+        }
+
+        _snippetPadWindow.Closed += (_, _) =>
+        {
+            _snippetPadWindow = null;
+            ApplyVisualThemeState();
+        };
+
+        _snippetPadWindow.Show();
+        _snippetPadWindow.Activate();
+        ApplyVisualThemeState();
+    }
+
     private void OnToggleAlwaysOnTopClick(object sender, RoutedEventArgs e)
     {
         var next = !_config.Settings.AlwaysOnTop;
@@ -3038,6 +3121,11 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             OnToggleGlassThemeClick(this, new RoutedEventArgs());
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.K)
+        {
+            e.Handled = true;
+            OnToggleSnippetPadClick(this, new RoutedEventArgs());
         }
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.S)
         {

@@ -64,9 +64,10 @@ internal static class Program
             TestScreenBoundsAndEdgeSnapping();
             TestDockAndGlassSettingsPersistence(tempDir.FullName);
             TestDockHoverLabelPlacement();
+            TestSnippetTemplatesAndStepsPersistence(tempDir.FullName);
             TestWpfXamlInstantiation(tempDir.FullName);
 
-            Console.WriteLine("ALL 13 TEST SUITES PASSED.");
+            Console.WriteLine("ALL 14 TEST SUITES PASSED.");
             return 0;
         }
         finally
@@ -536,7 +537,69 @@ internal static class Program
         var settingsDialog = new SettingsDialog(cfg.Settings, cfgPath, () => { });
         settingsDialog.Close();
 
+        var snippetPad = new SnippetPadWindow(cfg, store);
+        Assert(snippetPad.FavoritesWrapPanel.Children.Count >= 2, "SnippetPadWindow should render default favorite pill buttons");
+        Assert(snippetPad.StepsItemsHost.Children.Count >= 2, "SnippetPadWindow should render coding blocks for active template");
+        cfg.Settings.GlassTheme = false;
+        snippetPad.ApplyVisualTheme();
+        cfg.Settings.GlassTheme = true;
+        cfg.Settings.GlassOpacity = 0.55;
+        snippetPad.ApplyVisualTheme();
+        snippetPad.Close();
+
         Console.WriteLine("PASS: TestWpfXamlInstantiation");
+    }
+
+    private static void TestSnippetTemplatesAndStepsPersistence(string root)
+    {
+        var defaultSeed = ConfigService.CreateDefaultConfig();
+        Assert(defaultSeed.SnippetTemplates.Count == 2, "Default config should seed 2 starter snippet templates");
+        Assert(defaultSeed.SnippetTemplates.All(t => t.IsFavorite && t.Steps.Count >= 2), "Starter templates should be favorited and contain steps");
+
+        // Legacy config JSON missing "snippetTemplates" key should load starter templates gracefully
+        var legacyPath = Path.Combine(root, "legacy_no_snippets.json");
+        File.WriteAllText(legacyPath, "{\"version\":1,\"settings\":{},\"sections\":[],\"cards\":[],\"todos\":[],\"notes\":\"\"}", Encoding.UTF8);
+        var legacyStore = new ConfigService(legacyPath);
+        var legacyCfg = legacyStore.Load();
+        Assert(legacyCfg.SnippetTemplates.Count == 2, "Legacy config without snippetTemplates key should populate default templates");
+
+        // Explicit empty "snippetTemplates": [] must be preserved
+        var emptyPath = Path.Combine(root, "explicit_empty_snippets.json");
+        File.WriteAllText(emptyPath, "{\"version\":1,\"snippetTemplates\":[]}", Encoding.UTF8);
+        var emptyStore = new ConfigService(emptyPath);
+        var emptyCfg = emptyStore.Load();
+        Assert(emptyCfg.SnippetTemplates.Count == 0, "Explicit empty snippetTemplates array must be preserved");
+
+        // Full CRUD + Hungarian UTF-8 round-trip
+        var tpl = emptyStore.AddSnippetTemplate(emptyCfg, "Konzol parancsok — Árvíztűrő", isFavorite: false);
+        Assert(emptyCfg.SnippetTemplates.Count == 1 && !tpl.IsFavorite, "Added snippet template should persist");
+
+        emptyStore.RenameSnippetTemplate(emptyCfg, tpl.Id, "SE Konzol Lépések");
+        emptyStore.SetSnippetTemplateFavorite(emptyCfg, tpl.Id, true);
+
+        var s1 = emptyStore.AddSnippetStep(emptyCfg, tpl.Id, "Első lépés magyarázata", "Osi.AddGold(Osi.GetHostCharacter(), 1000)");
+        var s2 = emptyStore.AddSnippetStep(emptyCfg, tpl.Id, "Második útvonal", @"Public\MyMod\GUI\Assets");
+        Assert(emptyStore.MoveSnippetStep(emptyCfg, tpl.Id, s2.Id, -1), "Moving second step up should succeed");
+        emptyStore.UpdateSnippetStep(emptyCfg, tpl.Id, s2.Id, "Frissített útvonal", @"Public\MyMod\Textures\Icons");
+        emptyStore.UpdateSnippetWindowBounds(emptyCfg, 120.5, 84.2, 360.0, 610.0);
+        emptyStore.UpdateSnippetWindowTopmost(emptyCfg, false);
+        emptyStore.UpdateSnippetActiveTemplate(emptyCfg, tpl.Id);
+
+        var reloaded = emptyStore.Load();
+        Assert(reloaded.SnippetTemplates.Count == 1, "Reloaded template count mismatch");
+        var rTpl = reloaded.SnippetTemplates[0];
+        Assert(rTpl.Name == "SE Konzol Lépések" && rTpl.IsFavorite, "Reloaded template name/favorite mismatch");
+        Assert(rTpl.Steps.Count == 2 && rTpl.Steps[0].Id == s2.Id, "Reordered steps mismatch after reload");
+        Assert(rTpl.Steps[0].Note == "Frissített útvonal" && rTpl.Steps[0].Command == @"Public\MyMod\Textures\Icons", "Updated step content mismatch");
+        Assert(reloaded.Settings.SnippetWindowWidth == 360.0 && reloaded.Settings.SnippetWindowHeight == 610.0, "Snippet window bounds mismatch");
+        Assert(!reloaded.Settings.SnippetWindowTopmost && reloaded.Settings.SnippetActiveTemplateId == tpl.Id, "Snippet settings mismatch");
+
+        emptyStore.DeleteSnippetStep(reloaded, rTpl.Id, s1.Id);
+        Assert(reloaded.SnippetTemplates[0].Steps.Count == 1, "DeleteSnippetStep failed");
+        emptyStore.DeleteSnippetTemplate(reloaded, rTpl.Id);
+        Assert(reloaded.SnippetTemplates.Count == 0 && reloaded.Settings.SnippetActiveTemplateId is null, "DeleteSnippetTemplate should clear active template");
+
+        Console.WriteLine("PASS: TestSnippetTemplatesAndStepsPersistence");
     }
 
     private static void TestDockHoverLabelPlacement()
