@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BG3ModdingDashboard.Models;
@@ -224,12 +225,18 @@ public partial class SnippetPadWindow : Window
         }
     }
 
-    private static bool IsInsideInteractiveControl(DependencyObject? source)
+    private static DependencyObject? GetSafeParent(DependencyObject obj) =>
+        obj is Visual or System.Windows.Media.Media3D.Visual3D
+            ? VisualTreeHelper.GetParent(obj)
+            : LogicalTreeHelper.GetParent(obj);
+
+    internal static bool IsInsideInteractiveControl(DependencyObject? source)
     {
         while (source is not null)
         {
-            if (source is Button or TextBox or ComboBox or ScrollBar or Thumb) return true;
-            source = VisualTreeHelper.GetParent(source);
+            if (source is Button or TextBox or ComboBox or ComboBoxItem or ScrollBar or Thumb) return true;
+            if (source is FrameworkElement { Tag: "CodeBlock" }) return true;
+            source = GetSafeParent(source);
         }
         return false;
     }
@@ -600,6 +607,12 @@ public partial class SnippetPadWindow : Window
         return new ControlTemplate(typeof(Button)) { VisualTree = borderFactory };
     }
 
+    internal void BeginEditStep(string stepId)
+    {
+        _editingStepId = stepId;
+        RenderSteps();
+    }
+
     private void RenderSteps()
     {
         StepsItemsHost.Children.Clear();
@@ -824,11 +837,6 @@ public partial class SnippetPadWindow : Window
                 _onConfigMutated?.Invoke();
             }));
         }
-        actionsPanel.Children.Add(CreateMiniAction("✎", "Parancs szerkesztése", false, () =>
-        {
-            _editingStepId = _editingStepId == stepId ? null : stepId;
-            RenderSteps();
-        }));
         actionsPanel.Children.Add(CreateMiniAction("×", "Sor törlése", true, () =>
         {
             _configService.DeleteSnippetStep(_config, templateId, stepId);
@@ -845,24 +853,51 @@ public partial class SnippetPadWindow : Window
         // Coding block (or inline command editor)
         if (_editingStepId == stepId)
         {
+            var editorCaptionRow = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+            editorCaptionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            editorCaptionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var captionLeft = new TextBlock
+            {
+                Text = "Kódblokk szerkesztése",
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = (Brush)FindResource("GoldBrightBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var captionHint = new TextBlock
+            {
+                Text = "Enter: mentés · Shift+Enter: új sor",
+                FontSize = 10,
+                Foreground = (Brush)FindResource("TextMutedBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(captionLeft, 0);
+            Grid.SetColumn(captionHint, 1);
+            editorCaptionRow.Children.Add(captionLeft);
+            editorCaptionRow.Children.Add(captionHint);
+
             var editBox = new TextBox
             {
+                Name = "InlineCodeEditBox",
                 Style = (Style)FindResource("DarkTextBoxStyle"),
                 FontFamily = (FontFamily)FindResource("MonoFont"),
                 FontSize = 11.5,
                 Text = step.Command,
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalContentAlignment = VerticalAlignment.Top,
                 Padding = new Thickness(8, 6, 8, 6),
-                MinHeight = 46,
+                MinHeight = 52,
+                MaxHeight = 180,
             };
 
             var editFooter = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 5, 0, 0),
+                Margin = new Thickness(0, 6, 0, 0),
             };
 
             var cancelBtn = new Button
@@ -905,7 +940,8 @@ public partial class SnippetPadWindow : Window
             saveBtn.Click += (_, _) => SaveCommandEdit();
             editBox.PreviewKeyDown += (_, ev) =>
             {
-                if (ev.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
+                if ((ev.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None) ||
+                    (ev.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control))
                 {
                     ev.Handled = true;
                     SaveCommandEdit();
@@ -920,8 +956,24 @@ public partial class SnippetPadWindow : Window
 
             editFooter.Children.Add(cancelBtn);
             editFooter.Children.Add(saveBtn);
-            container.Children.Add(editBox);
-            container.Children.Add(editFooter);
+
+            var editorStack = new StackPanel();
+            editorStack.Children.Add(editorCaptionRow);
+            editorStack.Children.Add(editBox);
+            editorStack.Children.Add(editFooter);
+
+            var editorWrapper = new Border
+            {
+                Tag = "CodeBlock",
+                Background = new SolidColorBrush(Color.FromArgb(0xEE, 0x0C, 0x11, 0x1E)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x90, 0xD4, 0xA8, 0x53)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8),
+                Child = editorStack,
+            };
+
+            container.Children.Add(editorWrapper);
             editBox.Loaded += (_, _) =>
             {
                 editBox.Focus();
@@ -942,14 +994,45 @@ public partial class SnippetPadWindow : Window
                 Background = stripDefault,
             };
 
-            var codeText = new TextBlock
+            var codeText = new TextBox
             {
+                Name = "CodeBlockTextBox",
                 Text = step.Command,
+                IsReadOnly = true,
+                IsReadOnlyCaretVisible = false,
                 FontFamily = (FontFamily)FindResource("MonoFont"),
                 FontSize = 11.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(0xDC, 0xEA, 0xFF)),
+                CaretBrush = (Brush)FindResource("GoldBrightBrush"),
+                SelectionBrush = new SolidColorBrush(Color.FromArgb(120, 212, 168, 83)),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0),
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.IBeam,
+                FocusVisualStyle = null,
+                Template = CreateBorderlessTextBoxTemplate(),
+                ToolTip = "Egérrel kijelölhető (Ctrl+C), vagy kattints a Másol gombra",
+            };
+
+            var editCodeBtn = new Button
+            {
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(0, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(69, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                Content = new TextBlock
+                {
+                    Text = "✎",
+                    FontSize = 10.5,
+                    Foreground = (Brush)FindResource("TextPrimaryBrush"),
+                },
+                Template = CreatePillButtonTemplate(6),
+                ToolTip = "Kódblokk szerkesztése",
             };
 
             var copyLabel = new TextBlock
@@ -973,13 +1056,22 @@ public partial class SnippetPadWindow : Window
                 ToolTip = "Másolás vágólapra",
             };
 
+            var codeActions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(6, 0, 0, 0),
+            };
+            codeActions.Children.Add(editCodeBtn);
+            codeActions.Children.Add(copyBtn);
+
             var codeInnerGrid = new Grid { Margin = new Thickness(10, 8, 8, 8) };
             codeInnerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             codeInnerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             Grid.SetColumn(codeText, 0);
-            Grid.SetColumn(copyBtn, 1);
+            Grid.SetColumn(codeActions, 1);
             codeInnerGrid.Children.Add(codeText);
-            codeInnerGrid.Children.Add(copyBtn);
+            codeInnerGrid.Children.Add(codeActions);
 
             var blockGrid = new Grid();
             blockGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -991,36 +1083,23 @@ public partial class SnippetPadWindow : Window
 
             var codeBlockBorder = new Border
             {
+                Tag = "CodeBlock",
                 Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x08, 0x0C, 0x14)),
                 BorderBrush = codeDefaultBorder,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
                 ClipToBounds = true,
-                Cursor = Cursors.Hand,
-                ToolTip = "Kattints a parancs vágólapra másolásához",
+                Cursor = Cursors.Arrow,
+                ToolTip = "Kijelölhető egérrel (Ctrl+C), vagy kattints a Másol / ✎ gombra",
                 Child = blockGrid,
             };
 
             var isFlashing = false;
+            var pressedInside = false;
 
-            codeBlockBorder.MouseEnter += (_, _) =>
+            async void TriggerCopyText(string textToCopy)
             {
-                if (!isFlashing)
-                {
-                    codeBlockBorder.BorderBrush = codeHoverBorder;
-                }
-            };
-            codeBlockBorder.MouseLeave += (_, _) =>
-            {
-                if (!isFlashing)
-                {
-                    codeBlockBorder.BorderBrush = codeDefaultBorder;
-                }
-            };
-
-            async void TriggerCopy()
-            {
-                if (!TryCopyToClipboard(step.Command))
+                if (!TryCopyToClipboard(textToCopy))
                 {
                     ShowTransientStatus("Nem sikerült a vágólapra másolni.", isError: true);
                     return;
@@ -1045,16 +1124,105 @@ public partial class SnippetPadWindow : Window
                 copyBtn.BorderBrush = new SolidColorBrush(Color.FromArgb(95, 212, 168, 83));
             }
 
-            copyBtn.Click += (_, ev) =>
+            void EnterCodeEdit()
             {
+                CommitInlineNote();
+                BeginEditStep(stepId);
+            }
+
+            codeText.PreviewKeyDown += (_, ev) =>
+            {
+                if (Keyboard.Modifiers == ModifierKeys.Control && ev.Key == Key.C)
+                {
+                    ev.Handled = true;
+                    var textToCopy = codeText.SelectionLength > 0 ? codeText.SelectedText : step.Command;
+                    TriggerCopyText(textToCopy);
+                }
+            };
+
+            var blockCtx = new ContextMenu { Style = (Style)FindResource("DarkContextMenuStyle") };
+            var itemStyle = (Style)FindResource("DarkMenuItemStyle");
+            var sepStyle = (Style)FindResource("DarkMenuSeparatorStyle");
+
+            var copyMenu = new MenuItem { Header = "Másolás (kijelölés vagy egész sor)", Style = itemStyle };
+            copyMenu.Click += (_, _) =>
+            {
+                var textToCopy = codeText.SelectionLength > 0 ? codeText.SelectedText : step.Command;
+                TriggerCopyText(textToCopy);
+            };
+            blockCtx.Items.Add(copyMenu);
+
+            var selectAllMenu = new MenuItem { Header = "Összes kijelölése", Style = itemStyle };
+            selectAllMenu.Click += (_, _) =>
+            {
+                codeText.Focus();
+                codeText.SelectAll();
+            };
+            blockCtx.Items.Add(selectAllMenu);
+
+            var editMenu = new MenuItem { Header = "Kódblokk szerkesztése", Style = itemStyle };
+            editMenu.Click += (_, _) => EnterCodeEdit();
+            blockCtx.Items.Add(editMenu);
+
+            blockCtx.Items.Add(new Separator { Style = sepStyle });
+
+            var delMenu = new MenuItem
+            {
+                Header = "Sor törlése",
+                Style = itemStyle,
+                Foreground = (Brush)FindResource("DangerBrush"),
+            };
+            delMenu.Click += (_, _) =>
+            {
+                _configService.DeleteSnippetStep(_config, templateId, stepId);
+                if (_editingStepId == stepId) _editingStepId = null;
+                RenderFavoritesBar();
+                RenderSteps();
+                _onConfigMutated?.Invoke();
+            };
+            blockCtx.Items.Add(delMenu);
+            codeBlockBorder.ContextMenu = blockCtx;
+            codeText.ContextMenu = blockCtx;
+
+            codeBlockBorder.MouseEnter += (_, _) =>
+            {
+                if (!isFlashing)
+                {
+                    codeBlockBorder.BorderBrush = codeHoverBorder;
+                }
+            };
+            codeBlockBorder.MouseLeave += (_, _) =>
+            {
+                pressedInside = false;
+                if (!isFlashing)
+                {
+                    codeBlockBorder.BorderBrush = codeDefaultBorder;
+                }
+            };
+            codeBlockBorder.MouseLeftButtonDown += (_, ev) =>
+            {
+                if (ev.OriginalSource is DependencyObject dep && (IsInsideButton(dep) || IsInsideTextBox(dep))) return;
+                pressedInside = true;
                 ev.Handled = true;
-                TriggerCopy();
             };
             codeBlockBorder.MouseLeftButtonUp += (_, ev) =>
             {
-                if (ev.OriginalSource is DependencyObject dep && IsInsideButton(dep)) return;
+                if (!pressedInside) return;
+                pressedInside = false;
+                if (ev.OriginalSource is DependencyObject dep && (IsInsideButton(dep) || IsInsideTextBox(dep))) return;
                 ev.Handled = true;
-                TriggerCopy();
+                TriggerCopyText(step.Command);
+            };
+
+            editCodeBtn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                EnterCodeEdit();
+            };
+            copyBtn.Click += (_, ev) =>
+            {
+                ev.Handled = true;
+                TriggerCopyText(step.Command);
             };
 
             container.Children.Add(codeBlockBorder);
@@ -1063,35 +1231,44 @@ public partial class SnippetPadWindow : Window
         return container;
     }
 
+    private static ControlTemplate CreateBorderlessTextBoxTemplate()
+    {
+        var borderFactory = new FrameworkElementFactory(typeof(Border));
+        borderFactory.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        borderFactory.SetValue(Border.BorderThicknessProperty, new Thickness(0));
+
+        var viewer = new FrameworkElementFactory(typeof(ScrollViewer));
+        viewer.Name = "PART_ContentHost";
+        viewer.SetValue(FrameworkElement.MarginProperty, new Thickness(0));
+        borderFactory.AppendChild(viewer);
+
+        return new ControlTemplate(typeof(TextBox)) { VisualTree = borderFactory };
+    }
+
     private static bool IsInsideButton(DependencyObject? source)
     {
         while (source is not null)
         {
             if (source is Button) return true;
-            source = VisualTreeHelper.GetParent(source);
+            source = GetSafeParent(source);
         }
         return false;
     }
 
-    private static bool TryCopyToClipboard(string text)
+    private static bool IsInsideTextBox(DependencyObject? source)
     {
-        for (var attempt = 0; attempt < 4; attempt++)
+        while (source is not null)
         {
-            try
-            {
-                Clipboard.SetDataObject(text, true);
-                return true;
-            }
-            catch (COMException)
-            {
-                System.Threading.Thread.Sleep(25);
-            }
-            catch
-            {
-                return false;
-            }
+            if (source is TextBox) return true;
+            source = GetSafeParent(source);
         }
         return false;
+    }
+
+    private bool TryCopyToClipboard(string text)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        return ClipboardHelper.TrySetText(text, hwnd);
     }
 
     private void OnNewStepInputChanged(object sender, TextChangedEventArgs e)

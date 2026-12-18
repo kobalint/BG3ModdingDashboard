@@ -309,7 +309,7 @@
                                         Padding="9,5"
                                         ToolTip="GitHub frissítés ellenőrzése (jobb klikk: induláskori frissítés kapcsolása)"
                                         Click="OnCheckUpdateClick">
-                                    <TextBlock x:Name="VersionBadgeText" Text="v1.3.0" FontSize="11.5" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="VersionBadgeText" Text="v1.3.1" FontSize="11.5" FontWeight="SemiBold"/>
                                 </Button>
 
                                 <Button x:Name="SettingsButton"

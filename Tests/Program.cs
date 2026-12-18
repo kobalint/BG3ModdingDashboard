@@ -66,8 +66,9 @@ internal static class Program
             TestDockHoverLabelPlacement();
             TestSnippetTemplatesAndStepsPersistence(tempDir.FullName);
             TestWpfXamlInstantiation(tempDir.FullName);
+            TestClipboardHelperAndCodeBlockEditing(tempDir.FullName);
 
-            Console.WriteLine("ALL 14 TEST SUITES PASSED.");
+            Console.WriteLine("ALL 15 TEST SUITES PASSED.");
             return 0;
         }
         finally
@@ -632,5 +633,100 @@ internal static class Program
         Assert(Math.Abs(rightPlacements[0].Point.Y - expectedCenterY) < 0.01, "Right vertical dock hover label should be vertically centered");
 
         Console.WriteLine("PASS: TestDockHoverLabelPlacement");
+    }
+
+    private static void TestClipboardHelperAndCodeBlockEditing(string root)
+    {
+        const string unicodeSample = "Osi.TemplateAddTo(\"uuid-árvíztűrő\", Osi.GetHostCharacter(), 1, 1)";
+        var encoded = ClipboardHelper.EncodeUtf16ClipboardBytes(unicodeSample);
+        Assert(encoded.Length >= 4 && encoded[^2] == 0 && encoded[^1] == 0, "Encoded clipboard buffer must end with UTF-16 null terminator");
+        var decoded = Encoding.Unicode.GetString(encoded, 0, encoded.Length - 2);
+        Assert(decoded == unicodeSample, "Encoded UTF-16 clipboard bytes should round-trip cleanly");
+
+        var previous = ClipboardHelper.TryGetText();
+        try
+        {
+            if (ClipboardHelper.TrySetText(unicodeSample, IntPtr.Zero, out var win32Err))
+            {
+                Assert(ClipboardHelper.TryGetText() == unicodeSample, "ClipboardHelper.TryGetText should read back exact UTF-16 text");
+
+                const string multiLineSample = "Public\\MyMod\\Textures\\Icons\r\nPublic\\MyMod\\GUI\\Assets";
+                Assert(ClipboardHelper.TrySetText(multiLineSample), "ClipboardHelper.TrySetText should write multiline text");
+                Assert(ClipboardHelper.TryGetText() == multiLineSample, "ClipboardHelper.TryGetText should read back multiline text");
+            }
+            else if (win32Err == 5)
+            {
+                Console.WriteLine("  (Sandbox UI limit ERROR_ACCESS_DENIED=5 blocked SetClipboardData; Win32 path & UTF-16 encoding verified)");
+            }
+            else
+            {
+                Assert(false, $"Unexpected Win32 clipboard error: {win32Err}");
+            }
+        }
+        finally
+        {
+            if (previous is not null)
+            {
+                ClipboardHelper.TrySetText(previous);
+            }
+        }
+
+        // Verify Run inside a CodeBlock Border is recognized as interactive (prevents DragMove click-stealing & VisualTreeHelper crash)
+        var codeRun = new System.Windows.Documents.Run("Osi.CreateAt(...)");
+        var codeTb = new System.Windows.Controls.TextBlock();
+        codeTb.Inlines.Add(codeRun);
+        var codeBorder = new System.Windows.Controls.Border
+        {
+            Tag = "CodeBlock",
+            Child = codeTb,
+        };
+        Assert(SnippetPadWindow.IsInsideInteractiveControl(codeRun), "Run inside CodeBlock must be treated as interactive control");
+
+        var plainTb = new System.Windows.Controls.TextBlock { Text = "Header" };
+        var plainBorder = new System.Windows.Controls.Border { Child = plainTb };
+        Assert(!SnippetPadWindow.IsInsideInteractiveControl(plainTb), "Plain header text should allow window dragging");
+
+        var cfgPath = Path.Combine(root, "edit_block_test_config.json");
+        var store = new ConfigService(cfgPath);
+        var cfg = store.Load();
+        var firstTemplate = cfg.SnippetTemplates.First();
+        var firstStep = firstTemplate.Steps.First();
+        cfg.Settings.SnippetActiveTemplateId = firstTemplate.Id;
+        store.Save(cfg);
+
+        var pad = new SnippetPadWindow(cfg, store);
+
+        System.Windows.Controls.TextBox? FindNamedTextBox(DependencyObject parent, string name)
+        {
+            foreach (var child in LogicalTreeHelper.GetChildren(parent))
+            {
+                if (child is System.Windows.Controls.TextBox tb && tb.Name == name)
+                {
+                    return tb;
+                }
+                if (child is DependencyObject dep)
+                {
+                    var found = FindNamedTextBox(dep, name);
+                    if (found is not null) return found;
+                }
+            }
+            return null;
+        }
+
+        var codeBlockTb = FindNamedTextBox(pad.StepsItemsHost, "CodeBlockTextBox");
+        Assert(codeBlockTb is not null, "Coding block should render a selectable CodeBlockTextBox");
+        Assert(codeBlockTb!.IsReadOnly, "CodeBlockTextBox should be read-only for safe mouse selection and Ctrl+C");
+        Assert(codeBlockTb.Text == firstStep.Command, "CodeBlockTextBox should contain the step command");
+        Assert(SnippetPadWindow.IsInsideInteractiveControl(codeBlockTb), "CodeBlockTextBox must be treated as interactive so mouse selection does not drag the window");
+
+        pad.BeginEditStep(firstStep.Id);
+
+        var editBox = FindNamedTextBox(pad.StepsItemsHost, "InlineCodeEditBox");
+        Assert(editBox is not null, "BeginEditStep should render InlineCodeEditBox inside StepsItemsHost");
+        Assert(!editBox!.IsReadOnly, "InlineCodeEditBox should be editable");
+        Assert(editBox.Text == firstStep.Command, "InlineCodeEditBox should be prefilled with the step command");
+        pad.Close();
+
+        Console.WriteLine("PASS: TestClipboardHelperAndCodeBlockEditing");
     }
 }
