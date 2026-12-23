@@ -163,6 +163,9 @@ public sealed class AppSettings
     [JsonPropertyName("snippetWindowTopmost")]
     public bool SnippetWindowTopmost { get; set; } = true;
 
+    [JsonPropertyName("linkSnippetWindowTopmost")]
+    public bool LinkSnippetWindowTopmost { get; set; }
+
     [JsonPropertyName("snippetActiveTemplateId")]
     public string? SnippetActiveTemplateId { get; set; }
 }

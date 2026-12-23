@@ -98,7 +98,9 @@ public partial class SnippetPadWindow : Window
         };
 
         RestoreWindowBounds();
-        Topmost = _config.Settings.AlwaysOnTop;
+        Topmost = _config.Settings.LinkSnippetWindowTopmost
+            ? _config.Settings.AlwaysOnTop
+            : _config.Settings.SnippetWindowTopmost;
 
         ApplyVisualTheme();
         RefreshTemplateSelector();
@@ -108,7 +110,9 @@ public partial class SnippetPadWindow : Window
 
     public void ApplyVisualTheme()
     {
-        Topmost = _config.Settings.AlwaysOnTop;
+        Topmost = _config.Settings.LinkSnippetWindowTopmost
+            ? _config.Settings.AlwaysOnTop
+            : _config.Settings.SnippetWindowTopmost;
         var glass = _config.Settings.GlassTheme;
         var opacity = Math.Clamp(_config.Settings.GlassOpacity, 0.25, 0.95);
         var alpha = (byte)Math.Round(opacity * 255);
@@ -134,6 +138,9 @@ public partial class SnippetPadWindow : Window
         PinTopmostBtn.Background = Topmost
             ? (Brush)FindResource("GoldSoftBrush")
             : Brushes.Transparent;
+        PinTopmostBtn.ToolTip = _config.Settings.LinkSnippetWindowTopmost
+            ? "Mindig felül (összekötve a dokkal)"
+            : "Mindig felül (csak ez az ablak)";
     }
 
     private void RestoreWindowBounds()
@@ -281,9 +288,18 @@ public partial class SnippetPadWindow : Window
 
     private void OnTogglePinClick(object sender, RoutedEventArgs e)
     {
-        var next = !_config.Settings.AlwaysOnTop;
-        Topmost = next;
-        _configService.UpdateAlwaysOnTop(_config, next);
+        if (_config.Settings.LinkSnippetWindowTopmost)
+        {
+            var next = !_config.Settings.AlwaysOnTop;
+            Topmost = next;
+            _configService.UpdateAlwaysOnTop(_config, next);
+        }
+        else
+        {
+            var next = !_config.Settings.SnippetWindowTopmost;
+            Topmost = next;
+            _configService.UpdateSnippetWindowTopmost(_config, next);
+        }
         ApplyVisualTheme();
         _onConfigMutated?.Invoke();
     }

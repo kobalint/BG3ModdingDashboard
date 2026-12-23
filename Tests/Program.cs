@@ -538,16 +538,22 @@ internal static class Program
         var settingsDialog = new SettingsDialog(cfg.Settings, cfgPath, () => { });
         settingsDialog.Close();
 
+        Assert(!cfg.Settings.LinkSnippetWindowTopmost, "LinkSnippetWindowTopmost should default to false (independent toggles)");
+        cfg.Settings.LinkSnippetWindowTopmost = false;
+        cfg.Settings.AlwaysOnTop = true;
+        cfg.Settings.SnippetWindowTopmost = false;
         var snippetPad = new SnippetPadWindow(cfg, store);
         Assert(snippetPad.FavoritesWrapPanel.Children.Count >= 2, "SnippetPadWindow should render default favorite pill buttons");
         Assert(snippetPad.StepsItemsHost.Children.Count >= 2, "SnippetPadWindow should render coding blocks for active template");
-        Assert(snippetPad.Topmost == cfg.Settings.AlwaysOnTop, "SnippetPadWindow Topmost should match AlwaysOnTop setting on open");
-        cfg.Settings.AlwaysOnTop = false;
-        snippetPad.ApplyVisualTheme();
-        Assert(!snippetPad.Topmost, "SnippetPadWindow Topmost should disable when AlwaysOnTop is turned off");
+        Assert(!snippetPad.Topmost, "Independent mode should respect SnippetWindowTopmost even when AlwaysOnTop is true");
+        cfg.Settings.LinkSnippetWindowTopmost = true;
         cfg.Settings.AlwaysOnTop = true;
         snippetPad.ApplyVisualTheme();
-        Assert(snippetPad.Topmost, "SnippetPadWindow Topmost should enable when AlwaysOnTop is turned on");
+        Assert(snippetPad.Topmost, "Linked mode should enable SnippetPadWindow Topmost when AlwaysOnTop is true");
+        cfg.Settings.AlwaysOnTop = false;
+        snippetPad.ApplyVisualTheme();
+        Assert(!snippetPad.Topmost, "Linked mode should disable SnippetPadWindow Topmost when AlwaysOnTop is false");
+        cfg.Settings.LinkSnippetWindowTopmost = false;
         cfg.Settings.GlassTheme = false;
         snippetPad.ApplyVisualTheme();
         cfg.Settings.GlassTheme = true;
@@ -601,6 +607,22 @@ internal static class Program
         Assert(rTpl.Steps[0].Note == "Frissített útvonal" && rTpl.Steps[0].Command == @"Public\MyMod\Textures\Icons", "Updated step content mismatch");
         Assert(reloaded.Settings.SnippetWindowWidth == 360.0 && reloaded.Settings.SnippetWindowHeight == 610.0, "Snippet window bounds mismatch");
         Assert(!reloaded.Settings.SnippetWindowTopmost && reloaded.Settings.SnippetActiveTemplateId == tpl.Id, "Snippet settings mismatch");
+        Assert(!reloaded.Settings.LinkSnippetWindowTopmost, "LinkSnippetWindowTopmost should default to false");
+
+        // Independent mode: changing AlwaysOnTop does not affect SnippetWindowTopmost
+        emptyStore.UpdateAlwaysOnTop(reloaded, true);
+        Assert(reloaded.Settings.AlwaysOnTop && !reloaded.Settings.SnippetWindowTopmost, "Independent AlwaysOnTop should not overwrite SnippetWindowTopmost");
+
+        // Linked mode: enabling link aligns and couples both toggles
+        emptyStore.UpdateLinkSnippetWindowTopmost(reloaded, true);
+        var linkedReload = emptyStore.Load();
+        Assert(linkedReload.Settings.LinkSnippetWindowTopmost && linkedReload.Settings.SnippetWindowTopmost, "Enabling link should persist and align SnippetWindowTopmost with AlwaysOnTop");
+        emptyStore.UpdateSnippetWindowTopmost(linkedReload, false);
+        Assert(!linkedReload.Settings.AlwaysOnTop && !linkedReload.Settings.SnippetWindowTopmost, "Linked mode should sync SnippetWindowTopmost back to AlwaysOnTop");
+        emptyStore.UpdateLinkSnippetWindowTopmost(linkedReload, false);
+        emptyStore.UpdateAlwaysOnTop(linkedReload, true);
+        Assert(linkedReload.Settings.AlwaysOnTop && !linkedReload.Settings.SnippetWindowTopmost, "Unlinking should restore independent toggles");
+        reloaded = linkedReload;
 
         emptyStore.DeleteSnippetStep(reloaded, rTpl.Id, s1.Id);
         Assert(reloaded.SnippetTemplates[0].Steps.Count == 1, "DeleteSnippetStep failed");

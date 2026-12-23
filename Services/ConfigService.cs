@@ -423,7 +423,10 @@ public sealed class ConfigService
         lock (_lock)
         {
             config.Settings.AlwaysOnTop = alwaysOnTop;
-            config.Settings.SnippetWindowTopmost = alwaysOnTop;
+            if (config.Settings.LinkSnippetWindowTopmost)
+            {
+                config.Settings.SnippetWindowTopmost = alwaysOnTop;
+            }
             Save(config);
         }
     }
@@ -622,6 +625,23 @@ public sealed class ConfigService
         lock (_lock)
         {
             config.Settings.SnippetWindowTopmost = topmost;
+            if (config.Settings.LinkSnippetWindowTopmost)
+            {
+                config.Settings.AlwaysOnTop = topmost;
+            }
+            Save(config);
+        }
+    }
+
+    public void UpdateLinkSnippetWindowTopmost(DashboardConfig config, bool linked)
+    {
+        lock (_lock)
+        {
+            config.Settings.LinkSnippetWindowTopmost = linked;
+            if (linked)
+            {
+                config.Settings.SnippetWindowTopmost = config.Settings.AlwaysOnTop;
+            }
             Save(config);
         }
     }

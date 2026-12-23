@@ -44,6 +44,7 @@ public partial class SettingsDialog : Window
         OpacityPercentText.Text = $"{pct}%";
 
         AlwaysOnTopCheckBox.IsChecked = _settings.AlwaysOnTop;
+        LinkSnippetTopmostCheckBox.IsChecked = _settings.LinkSnippetWindowTopmost;
         CompactModeCheckBox.IsChecked = _settings.CompactMode;
         DockModeCheckBox.IsChecked = _settings.DockMode;
         AutoUpdateCheckBox.IsChecked = _settings.AutoUpdateOnStartup;
@@ -134,6 +135,11 @@ public partial class SettingsDialog : Window
     {
         if (_initializing) return;
         _settings.AlwaysOnTop = AlwaysOnTopCheckBox.IsChecked == true;
+        _settings.LinkSnippetWindowTopmost = LinkSnippetTopmostCheckBox.IsChecked == true;
+        if (_settings.LinkSnippetWindowTopmost)
+        {
+            _settings.SnippetWindowTopmost = _settings.AlwaysOnTop;
+        }
         _settings.CompactMode = CompactModeCheckBox.IsChecked == true;
         _settings.DockMode = DockModeCheckBox.IsChecked == true;
         _settings.AutoUpdateOnStartup = AutoUpdateCheckBox.IsChecked == true;

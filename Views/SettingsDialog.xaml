@@ -77,6 +77,13 @@
                                   Checked="OnSimpleOptionChanged"
                                   Unchecked="OnSimpleOptionChanged"/>
 
+                        <CheckBox x:Name="LinkSnippetTopmostCheckBox"
+                                  Style="{StaticResource DarkCheckBoxStyle}"
+                                  Content="Mindig felül összekötése a Parancs Gyűjtő ablakkal"
+                                  Margin="0,0,0,10"
+                                  Checked="OnSimpleOptionChanged"
+                                  Unchecked="OnSimpleOptionChanged"/>
+
                         <CheckBox x:Name="CompactModeCheckBox"
                                   Style="{StaticResource DarkCheckBoxStyle}"
                                   Content="Kompakt négyzetrács nézet (teljes ablakban)"
