@@ -541,6 +541,13 @@ internal static class Program
         var snippetPad = new SnippetPadWindow(cfg, store);
         Assert(snippetPad.FavoritesWrapPanel.Children.Count >= 2, "SnippetPadWindow should render default favorite pill buttons");
         Assert(snippetPad.StepsItemsHost.Children.Count >= 2, "SnippetPadWindow should render coding blocks for active template");
+        Assert(snippetPad.Topmost == cfg.Settings.AlwaysOnTop, "SnippetPadWindow Topmost should match AlwaysOnTop setting on open");
+        cfg.Settings.AlwaysOnTop = false;
+        snippetPad.ApplyVisualTheme();
+        Assert(!snippetPad.Topmost, "SnippetPadWindow Topmost should disable when AlwaysOnTop is turned off");
+        cfg.Settings.AlwaysOnTop = true;
+        snippetPad.ApplyVisualTheme();
+        Assert(snippetPad.Topmost, "SnippetPadWindow Topmost should enable when AlwaysOnTop is turned on");
         cfg.Settings.GlassTheme = false;
         snippetPad.ApplyVisualTheme();
         cfg.Settings.GlassTheme = true;

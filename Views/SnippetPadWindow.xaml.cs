@@ -98,7 +98,7 @@ public partial class SnippetPadWindow : Window
         };
 
         RestoreWindowBounds();
-        Topmost = _config.Settings.SnippetWindowTopmost;
+        Topmost = _config.Settings.AlwaysOnTop;
 
         ApplyVisualTheme();
         RefreshTemplateSelector();
@@ -108,6 +108,7 @@ public partial class SnippetPadWindow : Window
 
     public void ApplyVisualTheme()
     {
+        Topmost = _config.Settings.AlwaysOnTop;
         var glass = _config.Settings.GlassTheme;
         var opacity = Math.Clamp(_config.Settings.GlassOpacity, 0.25, 0.95);
         var alpha = (byte)Math.Round(opacity * 255);
@@ -280,8 +281,9 @@ public partial class SnippetPadWindow : Window
 
     private void OnTogglePinClick(object sender, RoutedEventArgs e)
     {
-        Topmost = !Topmost;
-        _configService.UpdateSnippetWindowTopmost(_config, Topmost);
+        var next = !_config.Settings.AlwaysOnTop;
+        Topmost = next;
+        _configService.UpdateAlwaysOnTop(_config, next);
         ApplyVisualTheme();
         _onConfigMutated?.Invoke();
     }

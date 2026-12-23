@@ -1167,7 +1167,18 @@ public partial class MainWindow : Window
             return;
         }
 
-        _snippetPadWindow = new SnippetPadWindow(_config, _configService);
+        _snippetPadWindow = new SnippetPadWindow(_config, _configService, () =>
+        {
+            if (Topmost != _config.Settings.AlwaysOnTop)
+            {
+                Topmost = _config.Settings.AlwaysOnTop;
+                ApplyVisualThemeState();
+                if (_config.Settings.DockMode)
+                {
+                    RenderRocketDock();
+                }
+            }
+        });
 
         if (_config.Settings.SnippetWindowLeft is null || _config.Settings.SnippetWindowTop is null)
         {

@@ -423,6 +423,7 @@ public sealed class ConfigService
         lock (_lock)
         {
             config.Settings.AlwaysOnTop = alwaysOnTop;
+            config.Settings.SnippetWindowTopmost = alwaysOnTop;
             Save(config);
         }
     }
