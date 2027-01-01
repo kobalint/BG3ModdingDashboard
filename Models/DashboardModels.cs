@@ -93,6 +93,9 @@ public sealed class DashboardConfig
 
     [JsonPropertyName("snippetTemplates")]
     public List<SnippetTemplate> SnippetTemplates { get; set; } = new();
+
+    [JsonPropertyName("savedUuids")]
+    public List<UuidEntry> SavedUuids { get; set; } = new();
 }
 
 public sealed class AppSettings
@@ -168,6 +171,9 @@ public sealed class AppSettings
 
     [JsonPropertyName("snippetActiveTemplateId")]
     public string? SnippetActiveTemplateId { get; set; }
+
+    [JsonPropertyName("snippetActiveUuidId")]
+    public string? SnippetActiveUuidId { get; set; }
 }
 
 public sealed class SectionConfig
@@ -325,6 +331,25 @@ public sealed class SnippetStep
         Id = Id,
         Note = Note,
         Command = Command,
+    };
+}
+
+public sealed class UuidEntry
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("uuid")]
+    public string Uuid { get; set; } = string.Empty;
+
+    public UuidEntry Clone() => new()
+    {
+        Id = Id,
+        Name = Name,
+        Uuid = Uuid,
     };
 }
 

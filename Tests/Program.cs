@@ -67,8 +67,9 @@ internal static class Program
             TestSnippetTemplatesAndStepsPersistence(tempDir.FullName);
             TestWpfXamlInstantiation(tempDir.FullName);
             TestClipboardHelperAndCodeBlockEditing(tempDir.FullName);
+            TestUuidStoreAndSubstitution(tempDir.FullName);
 
-            Console.WriteLine("ALL 15 TEST SUITES PASSED.");
+            Console.WriteLine("ALL 16 TEST SUITES PASSED.");
             return 0;
         }
         finally
@@ -757,5 +758,93 @@ internal static class Program
         pad.Close();
 
         Console.WriteLine("PASS: TestClipboardHelperAndCodeBlockEditing");
+    }
+
+    private static void TestUuidStoreAndSubstitution(string root)
+    {
+        // 1. Clipboard extraction
+        Assert(UuidSubstitutionHelper.ExtractUuidFromClipboard("3a6bf1fb-2785-406a-85d4-6bd247714591") == "3a6bf1fb-2785-406a-85d4-6bd247714591", "Raw UUID extraction failed");
+        Assert(UuidSubstitutionHelper.ExtractUuidFromClipboard("  \"3a6bf1fb-2785-406a-85d4-6bd247714591\"  ") == "3a6bf1fb-2785-406a-85d4-6bd247714591", "Quoted UUID extraction failed");
+        Assert(UuidSubstitutionHelper.ExtractUuidFromClipboard("WPN_Wildmajack_3a6bf1fb-2785-406a-85d4-6bd247714591") == "3a6bf1fb-2785-406a-85d4-6bd247714591", "Prefixed handle UUID extraction failed");
+        Assert(UuidSubstitutionHelper.ExtractUuidFromClipboard("<attribute id=\"MapKey\" type=\"FixedString\" value=\"3a6bf1fb-2785-406a-85d4-6bd247714591\"/>") == "3a6bf1fb-2785-406a-85d4-6bd247714591", "XML MapKey UUID extraction failed");
+        Assert(UuidSubstitutionHelper.ExtractUuidFromClipboard("not-a-uuid-at-all") == string.Empty, "Non-UUID clipboard text should return empty");
+
+        // 2. Substitution across real BG3 commands & placeholders
+        const string newUuid = "11111111-2222-3333-4444-555555555555";
+        Assert(
+            UuidSubstitutionHelper.ApplyUuid("newbox = Osi.CreateAt(\"3a6bf1fb-2785-406a-85d4-6bd247714591\", -661.3, 0.5, -199.6, 0, 1, \"\")", newUuid)
+                == $"newbox = Osi.CreateAt(\"{newUuid}\", -661.3, 0.5, -199.6, 0, 1, \"\")",
+            "Existing UUID replacement failed");
+
+        Assert(
+            UuidSubstitutionHelper.ApplyUuid("Osi.TemplateAddTo(\"TemplateId\", \"InventoryHolderId\", 1, 1)", newUuid)
+                == $"Osi.TemplateAddTo(\"{newUuid}\", \"InventoryHolderId\", 1, 1)",
+            "TemplateId placeholder should be replaced while InventoryHolderId stays untouched");
+
+        Assert(
+            UuidSubstitutionHelper.ApplyUuid("Osi.TemplateAddTo(\"ITEM_ROOT_TEMPLATE_UUID\", Osi.GetHostCharacter(), 1, 1)", newUuid)
+                == $"Osi.TemplateAddTo(\"{newUuid}\", Osi.GetHostCharacter(), 1, 1)",
+            "ITEM_ROOT_TEMPLATE_UUID placeholder replacement failed");
+
+        Assert(UuidSubstitutionHelper.ApplyUuid("Osi.Test(\"{UUID}\")", newUuid) == $"Osi.Test(\"{newUuid}\")", "{UUID} placeholder failed");
+        Assert(UuidSubstitutionHelper.ApplyUuid("Osi.Test(\"{{UUID}}\")", newUuid) == $"Osi.Test(\"{newUuid}\")", "{{UUID}} placeholder failed");
+        Assert(UuidSubstitutionHelper.ApplyUuid("Osi.Test(\"<UUID>\")", newUuid) == $"Osi.Test(\"{newUuid}\")", "<UUID> placeholder failed");
+        Assert(UuidSubstitutionHelper.ApplyUuid("Tooltips/Icons", newUuid) == "Tooltips/Icons", "Non-UUID path must remain unchanged");
+        Assert(UuidSubstitutionHelper.ApplyUuid("Osi.TemplateAddTo(\"TemplateId\", \"InventoryHolderId\", 1, 1)", null) == "Osi.TemplateAddTo(\"TemplateId\", \"InventoryHolderId\", 1, 1)", "Null active UUID must leave command untouched");
+
+        // 3. ConfigService CRUD & persistence round-trip
+        var cfgPath = Path.Combine(root, "uuid_store_test_config.json");
+        var store = new ConfigService(cfgPath);
+        var cfg = store.Load();
+        var added = store.AddUuidEntry(cfg, "Wildmajack", newUuid);
+        Assert(cfg.SavedUuids.Count == 1 && cfg.Settings.SnippetActiveUuidId == added.Id, "AddUuidEntry should persist and activate entry");
+
+        var reloaded = store.Load();
+        Assert(reloaded.SavedUuids.Count == 1 && reloaded.SavedUuids[0].Name == "Wildmajack" && reloaded.SavedUuids[0].Uuid == newUuid, "Reloaded UUID entry mismatch");
+
+        const string updatedUuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        store.UpdateUuidEntry(reloaded, added.Id, "Wildmajack", updatedUuid);
+        var reloadedAfterEdit = store.Load();
+        Assert(reloadedAfterEdit.SavedUuids[0].Uuid == updatedUuid, "Updated UUID should persist");
+
+        // 4. SnippetPadWindow UI integration: substitution, dropdown inline edit, auto-fill add bar
+        var firstTemplate = reloadedAfterEdit.SnippetTemplates.First();
+        reloadedAfterEdit.Settings.SnippetActiveTemplateId = firstTemplate.Id;
+        store.Save(reloadedAfterEdit);
+        var pad = new SnippetPadWindow(reloadedAfterEdit, store);
+
+        System.Windows.Controls.TextBox? FindNamedTextBox(DependencyObject parent, string name)
+        {
+            foreach (var child in LogicalTreeHelper.GetChildren(parent))
+            {
+                if (child is System.Windows.Controls.TextBox tb && tb.Name == name)
+                {
+                    return tb;
+                }
+                if (child is DependencyObject dep)
+                {
+                    var found = FindNamedTextBox(dep, name);
+                    if (found is not null) return found;
+                }
+            }
+            return null;
+        }
+
+        var codeBox = FindNamedTextBox(pad.StepsItemsHost, "CodeBlockTextBox");
+        Assert(codeBox is not null && codeBox.Text.Contains(updatedUuid, StringComparison.Ordinal), "Active UUID should automatically populate CodeBlockTextBox");
+
+        pad.BeginEditUuidInDropdown(added.Id);
+        var dropdownEdit = FindNamedTextBox(pad.UuidDropdownItemsHost, "DropdownUuidEditBox");
+        Assert(dropdownEdit is not null && dropdownEdit.Text == updatedUuid, "Pencil edit in dropdown should swap row to editable UUID TextBox");
+
+        pad.OpenAddUuidBarWithText("99999999-8888-7777-6666-555555555555");
+        Assert(pad.UuidAddBar.Visibility == Visibility.Visible, "Add UUID bar should become visible");
+        Assert(pad.NewUuidValueInput.Text == "99999999-8888-7777-6666-555555555555", "Add UUID bar should prefill extracted clipboard UUID");
+        pad.Close();
+
+        store.DeleteUuidEntry(reloadedAfterEdit, added.Id);
+        Assert(reloadedAfterEdit.SavedUuids.Count == 0 && reloadedAfterEdit.Settings.SnippetActiveUuidId is null, "DeleteUuidEntry should clear active UUID");
+
+        Console.WriteLine("PASS: TestUuidStoreAndSubstitution");
     }
 }

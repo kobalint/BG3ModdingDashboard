@@ -91,6 +91,8 @@ public sealed class ConfigService
                 config.SnippetTemplates ??= new List<SnippetTemplate>();
             }
             NormalizeSnippetTemplates(config.SnippetTemplates);
+            config.SavedUuids ??= new List<UuidEntry>();
+            NormalizeUuidEntries(config.SavedUuids);
             return config;
         }
     }
@@ -652,6 +654,96 @@ public sealed class ConfigService
         {
             config.Settings.SnippetActiveTemplateId = string.IsNullOrWhiteSpace(templateId) ? null : templateId.Trim();
             Save(config);
+        }
+    }
+
+    public UuidEntry AddUuidEntry(DashboardConfig config, string name, string uuid)
+    {
+        lock (_lock)
+        {
+            var cleanedName = (name ?? string.Empty).Trim();
+            var cleanedUuid = (uuid ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(cleanedName))
+            {
+                throw new ArgumentException("A UUID neve nem lehet üres.");
+            }
+            if (string.IsNullOrEmpty(cleanedUuid))
+            {
+                throw new ArgumentException("A UUID érték nem lehet üres.");
+            }
+
+            config.SavedUuids ??= new List<UuidEntry>();
+            var entry = new UuidEntry
+            {
+                Id = $"uuid-{Guid.NewGuid().ToString("N")[..8]}",
+                Name = cleanedName,
+                Uuid = cleanedUuid,
+            };
+            config.SavedUuids.Add(entry);
+            config.Settings.SnippetActiveUuidId = entry.Id;
+            Save(config);
+            return entry;
+        }
+    }
+
+    public void UpdateUuidEntry(DashboardConfig config, string entryId, string name, string uuid)
+    {
+        lock (_lock)
+        {
+            var cleanedName = (name ?? string.Empty).Trim();
+            var cleanedUuid = (uuid ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(cleanedName))
+            {
+                throw new ArgumentException("A UUID neve nem lehet üres.");
+            }
+            if (string.IsNullOrEmpty(cleanedUuid))
+            {
+                throw new ArgumentException("A UUID érték nem lehet üres.");
+            }
+
+            config.SavedUuids ??= new List<UuidEntry>();
+            var entry = config.SavedUuids.FirstOrDefault(u => u.Id == entryId)
+                ?? throw new KeyNotFoundException($"A megadott UUID nem található: {entryId}");
+            entry.Name = cleanedName;
+            entry.Uuid = cleanedUuid;
+            Save(config);
+        }
+    }
+
+    public void DeleteUuidEntry(DashboardConfig config, string entryId)
+    {
+        lock (_lock)
+        {
+            config.SavedUuids ??= new List<UuidEntry>();
+            var removed = config.SavedUuids.RemoveAll(u => u.Id == entryId);
+            if (removed == 0)
+            {
+                throw new KeyNotFoundException($"A megadott UUID nem található: {entryId}");
+            }
+            if (config.Settings.SnippetActiveUuidId == entryId)
+            {
+                config.Settings.SnippetActiveUuidId = null;
+            }
+            Save(config);
+        }
+    }
+
+    public void UpdateSnippetActiveUuid(DashboardConfig config, string? entryId)
+    {
+        lock (_lock)
+        {
+            config.Settings.SnippetActiveUuidId = string.IsNullOrWhiteSpace(entryId) ? null : entryId.Trim();
+            Save(config);
+        }
+    }
+
+    private static void NormalizeUuidEntries(List<UuidEntry> entries)
+    {
+        foreach (var entry in entries)
+        {
+            entry.Id = string.IsNullOrWhiteSpace(entry.Id) ? $"uuid-{Guid.NewGuid().ToString("N")[..8]}" : entry.Id.Trim();
+            entry.Name = string.IsNullOrWhiteSpace(entry.Name) ? "Névtelen UUID" : entry.Name.Trim();
+            entry.Uuid = (entry.Uuid ?? string.Empty).Trim();
         }
     }
 

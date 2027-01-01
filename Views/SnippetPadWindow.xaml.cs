@@ -26,6 +26,8 @@ public partial class SnippetPadWindow : Window
 
     private readonly List<TemplateOptionViewModel> _templateOptions = new();
     private string? _activeTemplateId;
+    private string? _activeUuidId;
+    private string? _editingUuidEntryId;
     private string? _editingStepId;
     private bool _isCreatingTemplate;
     private bool _suppressSelectionChanged;
@@ -104,6 +106,8 @@ public partial class SnippetPadWindow : Window
 
         ApplyVisualTheme();
         RefreshTemplateSelector();
+        _activeUuidId = _config.Settings.SnippetActiveUuidId;
+        UpdateUuidDropdownHeader();
         RenderFavoritesBar();
         RenderSteps();
     }
@@ -242,7 +246,7 @@ public partial class SnippetPadWindow : Window
     {
         while (source is not null)
         {
-            if (source is Button or TextBox or ComboBox or ComboBoxItem or ScrollBar or Thumb) return true;
+            if (source is Button or ToggleButton or TextBox or ComboBox or ComboBoxItem or ScrollBar or Thumb) return true;
             if (source is FrameworkElement { Tag: "CodeBlock" }) return true;
             source = GetSafeParent(source);
         }
@@ -695,13 +699,16 @@ public partial class SnippetPadWindow : Window
     {
         var templateId = template.Id;
         var stepId = step.Id;
+        var activeUuid = GetActiveUuidEntry();
+        var resolvedCommand = UuidSubstitutionHelper.ApplyUuid(step.Command, activeUuid?.Uuid);
+        var hasAppliedUuid = activeUuid is not null && !string.Equals(resolvedCommand, step.Command, StringComparison.Ordinal);
 
         var container = new StackPanel
         {
             Margin = new Thickness(0, 2, 0, 10),
         };
 
-        // Top row between commands: step index + inline editable note + reorder/edit/delete mini actions
+        // Top row between commands: step index (+ optional active UUID badge) + inline editable note + reorder/delete mini actions
         var headerGrid = new Grid
         {
             Margin = new Thickness(2, 0, 2, 4),
@@ -710,6 +717,13 @@ public partial class SnippetPadWindow : Window
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var badgesHost = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+
         var indexBadge = new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(36, 212, 168, 83)),
@@ -717,7 +731,6 @@ public partial class SnippetPadWindow : Window
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(5),
             Padding = new Thickness(5, 1, 5, 1),
-            Margin = new Thickness(0, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock
             {
@@ -727,8 +740,34 @@ public partial class SnippetPadWindow : Window
                 Foreground = (Brush)FindResource("GoldBrightBrush"),
             },
         };
-        Grid.SetColumn(indexBadge, 0);
-        headerGrid.Children.Add(indexBadge);
+        badgesHost.Children.Add(indexBadge);
+
+        if (hasAppliedUuid && activeUuid is not null)
+        {
+            badgesHost.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(40, 56, 184, 124)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(110, 56, 184, 124)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(5, 1, 5, 1),
+                Margin = new Thickness(4, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = $"Aktív UUID behelyettesítve: {activeUuid.Name}\n{activeUuid.Uuid}",
+                Child = new TextBlock
+                {
+                    Text = activeUuid.Name,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = (Brush)FindResource("SuccessBrush"),
+                    MaxWidth = 84,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                },
+            });
+        }
+
+        Grid.SetColumn(badgesHost, 0);
+        headerGrid.Children.Add(badgesHost);
 
         var noteGrid = new Grid
         {
@@ -1015,7 +1054,7 @@ public partial class SnippetPadWindow : Window
             var codeText = new TextBox
             {
                 Name = "CodeBlockTextBox",
-                Text = step.Command,
+                Text = resolvedCommand,
                 IsReadOnly = true,
                 IsReadOnlyCaretVisible = false,
                 FontFamily = (FontFamily)FindResource("MonoFont"),
@@ -1153,7 +1192,7 @@ public partial class SnippetPadWindow : Window
                 if (Keyboard.Modifiers == ModifierKeys.Control && ev.Key == Key.C)
                 {
                     ev.Handled = true;
-                    var textToCopy = codeText.SelectionLength > 0 ? codeText.SelectedText : step.Command;
+                    var textToCopy = codeText.SelectionLength > 0 ? codeText.SelectedText : resolvedCommand;
                     TriggerCopyText(textToCopy);
                 }
             };
@@ -1165,7 +1204,7 @@ public partial class SnippetPadWindow : Window
             var copyMenu = new MenuItem { Header = "Másolás (kijelölés vagy egész sor)", Style = itemStyle };
             copyMenu.Click += (_, _) =>
             {
-                var textToCopy = codeText.SelectionLength > 0 ? codeText.SelectedText : step.Command;
+                var textToCopy = codeText.SelectionLength > 0 ? codeText.SelectedText : resolvedCommand;
                 TriggerCopyText(textToCopy);
             };
             blockCtx.Items.Add(copyMenu);
@@ -1229,7 +1268,7 @@ public partial class SnippetPadWindow : Window
                 pressedInside = false;
                 if (ev.OriginalSource is DependencyObject dep && (IsInsideButton(dep) || IsInsideTextBox(dep))) return;
                 ev.Handled = true;
-                TriggerCopyText(step.Command);
+                TriggerCopyText(resolvedCommand);
             };
 
             editCodeBtn.Click += (_, ev) =>
@@ -1240,7 +1279,7 @@ public partial class SnippetPadWindow : Window
             copyBtn.Click += (_, ev) =>
             {
                 ev.Handled = true;
-                TriggerCopyText(step.Command);
+                TriggerCopyText(resolvedCommand);
             };
 
             container.Children.Add(codeBlockBorder);
@@ -1335,12 +1374,430 @@ public partial class SnippetPadWindow : Window
         _onConfigMutated?.Invoke();
     }
 
+    private UuidEntry? GetActiveUuidEntry()
+    {
+        _config.SavedUuids ??= new List<UuidEntry>();
+        if (string.IsNullOrWhiteSpace(_activeUuidId))
+        {
+            return null;
+        }
+        return _config.SavedUuids.FirstOrDefault(u => u.Id == _activeUuidId);
+    }
+
+    private void UpdateUuidDropdownHeader()
+    {
+        var active = GetActiveUuidEntry();
+        if (active is null)
+        {
+            _activeUuidId = null;
+            UuidSelectedNameText.Text = "— Nincs aktív UUID —";
+            UuidSelectedNameText.Foreground = (Brush)FindResource("TextMutedBrush");
+            UuidSelectedNameText.FontWeight = FontWeights.Normal;
+            UuidDropdownToggle.ToolTip = "Válassz mentett UUID-t a parancsokhoz";
+            CopyActiveUuidButton.IsEnabled = false;
+        }
+        else
+        {
+            UuidSelectedNameText.Text = active.Name;
+            UuidSelectedNameText.Foreground = (Brush)FindResource("GoldBrightBrush");
+            UuidSelectedNameText.FontWeight = FontWeights.SemiBold;
+            UuidDropdownToggle.ToolTip = $"{active.Name}\n{active.Uuid}";
+            CopyActiveUuidButton.IsEnabled = true;
+        }
+    }
+
+    private void OnUuidDropdownToggleClick(object sender, RoutedEventArgs e)
+    {
+        UuidDropdownPopup.IsOpen = !UuidDropdownPopup.IsOpen;
+    }
+
+    private void OnUuidDropdownOpened(object sender, EventArgs e)
+    {
+        UuidDropdownToggle.IsHitTestVisible = false;
+        UuidDropdownToggle.IsChecked = true;
+        _editingUuidEntryId = null;
+        RenderUuidDropdownItems();
+    }
+
+    private void OnUuidDropdownClosed(object sender, EventArgs e)
+    {
+        UuidDropdownToggle.IsHitTestVisible = true;
+        UuidDropdownToggle.IsChecked = false;
+        _editingUuidEntryId = null;
+    }
+
+    internal void BeginEditUuidInDropdown(string entryId)
+    {
+        _editingUuidEntryId = entryId;
+        RenderUuidDropdownItems();
+    }
+
+    private void RenderUuidDropdownItems()
+    {
+        UuidDropdownItemsHost.Children.Clear();
+        _config.SavedUuids ??= new List<UuidEntry>();
+
+        var goldSoft = (Brush)FindResource("GoldSoftBrush");
+        var goldBright = (Brush)FindResource("GoldBrightBrush");
+        var textPrimary = (Brush)FindResource("TextPrimaryBrush");
+        var textMuted = (Brush)FindResource("TextMutedBrush");
+        var successBrush = (Brush)FindResource("SuccessBrush");
+        var dangerBrush = (Brush)FindResource("DangerBrush");
+
+        // None option
+        var noneSelected = _activeUuidId is null;
+        var noneBorder = new Border
+        {
+            Background = noneSelected ? goldSoft : Brushes.Transparent,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(9, 6, 9, 6),
+            Margin = new Thickness(2, 1, 2, 2),
+            Cursor = Cursors.Hand,
+            Child = new TextBlock
+            {
+                Text = "— Nincs aktív UUID —",
+                FontSize = 12,
+                FontStyle = FontStyles.Italic,
+                Foreground = noneSelected ? goldBright : textMuted,
+            },
+        };
+        noneBorder.MouseEnter += (_, _) => { if (!noneSelected) noneBorder.Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)); };
+        noneBorder.MouseLeave += (_, _) => { if (!noneSelected) noneBorder.Background = Brushes.Transparent; };
+        noneBorder.MouseLeftButtonUp += (_, ev) =>
+        {
+            ev.Handled = true;
+            _activeUuidId = null;
+            _configService.UpdateSnippetActiveUuid(_config, null);
+            UuidDropdownPopup.IsOpen = false;
+            UpdateUuidDropdownHeader();
+            RenderSteps();
+            _onConfigMutated?.Invoke();
+        };
+        UuidDropdownItemsHost.Children.Add(noneBorder);
+
+        if (_config.SavedUuids.Count == 0)
+        {
+            UuidDropdownItemsHost.Children.Add(new TextBlock
+            {
+                Text = "Még nincs mentett UUID. Kattints a + gombra!",
+                FontSize = 11,
+                Foreground = textMuted,
+                Margin = new Thickness(10, 6, 10, 6),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            return;
+        }
+
+        foreach (var entry in _config.SavedUuids)
+        {
+            var captured = entry;
+            var isCurrent = captured.Id == _activeUuidId;
+
+            if (_editingUuidEntryId == captured.Id)
+            {
+                var editRow = new Grid { Margin = new Thickness(2, 2, 2, 2) };
+                editRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                editRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                editRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var editBox = new TextBox
+                {
+                    Name = "DropdownUuidEditBox",
+                    Style = (Style)FindResource("DarkTextBoxStyle"),
+                    FontFamily = (FontFamily)FindResource("MonoFont"),
+                    FontSize = 11,
+                    MinHeight = 26,
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Text = captured.Uuid,
+                    ToolTip = $"{captured.Name} UUID szerkesztése (Enter = mentés)",
+                };
+
+                void SaveInlineUuid()
+                {
+                    var updated = (editBox.Text ?? string.Empty).Trim();
+                    if (string.IsNullOrEmpty(updated))
+                    {
+                        ShowTransientStatus("A UUID érték nem lehet üres!", isError: true);
+                        editBox.Focus();
+                        return;
+                    }
+
+                    _configService.UpdateUuidEntry(_config, captured.Id, captured.Name, updated);
+                    _editingUuidEntryId = null;
+                    RenderUuidDropdownItems();
+                    UpdateUuidDropdownHeader();
+                    RenderSteps();
+                    ShowTransientStatus($"✓ UUID mentve ({captured.Name})");
+                    _onConfigMutated?.Invoke();
+                }
+
+                editBox.PreviewKeyDown += (_, ev) =>
+                {
+                    if (ev.Key == Key.Enter)
+                    {
+                        ev.Handled = true;
+                        SaveInlineUuid();
+                    }
+                    else if (ev.Key == Key.Escape)
+                    {
+                        ev.Handled = true;
+                        _editingUuidEntryId = null;
+                        RenderUuidDropdownItems();
+                    }
+                };
+                editBox.Loaded += (_, _) =>
+                {
+                    editBox.Focus();
+                    Keyboard.Focus(editBox);
+                    editBox.SelectAll();
+                };
+
+                var saveBtn = new Button
+                {
+                    Style = (Style)FindResource("IconSquareButtonStyle"),
+                    Width = 22,
+                    Height = 26,
+                    Margin = new Thickness(3, 0, 0, 0),
+                    ToolTip = "Mentés (Enter)",
+                    Content = new TextBlock { Text = "✓", FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = successBrush },
+                };
+                saveBtn.Click += (_, ev) =>
+                {
+                    ev.Handled = true;
+                    SaveInlineUuid();
+                };
+
+                var cancelBtn = new Button
+                {
+                    Style = (Style)FindResource("IconSquareButtonStyle"),
+                    Width = 20,
+                    Height = 26,
+                    Margin = new Thickness(1, 0, 0, 0),
+                    ToolTip = "Mégse (Esc)",
+                    Content = new TextBlock { Text = "×", FontSize = 12, Foreground = textMuted },
+                };
+                cancelBtn.Click += (_, ev) =>
+                {
+                    ev.Handled = true;
+                    _editingUuidEntryId = null;
+                    RenderUuidDropdownItems();
+                };
+
+                Grid.SetColumn(editBox, 0);
+                Grid.SetColumn(saveBtn, 1);
+                Grid.SetColumn(cancelBtn, 2);
+                editRow.Children.Add(editBox);
+                editRow.Children.Add(saveBtn);
+                editRow.Children.Add(cancelBtn);
+
+                UuidDropdownItemsHost.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(0xEE, 0x0C, 0x11, 0x1E)),
+                    BorderBrush = (Brush)FindResource("GoldAccentBrush"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(3),
+                    Margin = new Thickness(2, 1, 2, 1),
+                    Child = editRow,
+                });
+            }
+            else
+            {
+                var rowGrid = new Grid();
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var nameText = new TextBlock
+                {
+                    Text = captured.Name,
+                    FontSize = 12.5,
+                    FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = isCurrent ? goldBright : textPrimary,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(4, 0, 6, 0),
+                    ToolTip = captured.Uuid,
+                };
+
+                var pencilBtn = new Button
+                {
+                    Style = (Style)FindResource("IconSquareButtonStyle"),
+                    Width = 22,
+                    Height = 22,
+                    ToolTip = "UUID szerkesztése",
+                    Content = new TextBlock { Text = "✎", FontSize = 10.5, Foreground = textMuted },
+                };
+                pencilBtn.Click += (_, ev) =>
+                {
+                    ev.Handled = true;
+                    BeginEditUuidInDropdown(captured.Id);
+                };
+
+                var delBtn = new Button
+                {
+                    Style = (Style)FindResource("IconSquareButtonStyle"),
+                    Width = 20,
+                    Height = 22,
+                    Margin = new Thickness(1, 0, 0, 0),
+                    ToolTip = "UUID törlése",
+                    Content = new TextBlock { Text = "×", FontSize = 11.5, Foreground = dangerBrush },
+                };
+                delBtn.Click += (_, ev) =>
+                {
+                    ev.Handled = true;
+                    _configService.DeleteUuidEntry(_config, captured.Id);
+                    if (_activeUuidId == captured.Id) _activeUuidId = null;
+                    RenderUuidDropdownItems();
+                    UpdateUuidDropdownHeader();
+                    RenderSteps();
+                    ShowTransientStatus("UUID törölve");
+                    _onConfigMutated?.Invoke();
+                };
+
+                Grid.SetColumn(nameText, 0);
+                Grid.SetColumn(pencilBtn, 1);
+                Grid.SetColumn(delBtn, 2);
+                rowGrid.Children.Add(nameText);
+                rowGrid.Children.Add(pencilBtn);
+                rowGrid.Children.Add(delBtn);
+
+                var rowBorder = new Border
+                {
+                    Background = isCurrent ? goldSoft : Brushes.Transparent,
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(5, 4, 3, 4),
+                    Margin = new Thickness(2, 1, 2, 1),
+                    Cursor = Cursors.Hand,
+                    Child = rowGrid,
+                };
+                rowBorder.MouseEnter += (_, _) => { if (!isCurrent) rowBorder.Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)); };
+                rowBorder.MouseLeave += (_, _) => { if (!isCurrent) rowBorder.Background = Brushes.Transparent; };
+                rowBorder.MouseLeftButtonUp += (_, ev) =>
+                {
+                    if (ev.OriginalSource is DependencyObject dep && IsInsideButton(dep)) return;
+                    ev.Handled = true;
+                    _activeUuidId = captured.Id;
+                    _configService.UpdateSnippetActiveUuid(_config, captured.Id);
+                    UuidDropdownPopup.IsOpen = false;
+                    UpdateUuidDropdownHeader();
+                    RenderSteps();
+                    _onConfigMutated?.Invoke();
+                };
+
+                UuidDropdownItemsHost.Children.Add(rowBorder);
+            }
+        }
+    }
+
+    private void OnAddUuidClick(object sender, RoutedEventArgs e)
+    {
+        var clipText = ClipboardHelper.TryGetText(new WindowInteropHelper(this).Handle);
+        var extracted = UuidSubstitutionHelper.ExtractUuidFromClipboard(clipText);
+        OpenAddUuidBarWithText(extracted);
+    }
+
+    internal void OpenAddUuidBarWithText(string? prefillUuid)
+    {
+        UuidDropdownPopup.IsOpen = false;
+        NewUuidNameInput.Text = string.Empty;
+        NewUuidValueInput.Text = prefillUuid ?? string.Empty;
+        UpdateNewUuidPlaceholders();
+        UuidAddBar.Visibility = Visibility.Visible;
+        NewUuidNameInput.Focus();
+        Dispatcher.BeginInvoke(
+            DispatcherPriority.Input,
+            new Action(() =>
+            {
+                NewUuidNameInput.Focus();
+                Keyboard.Focus(NewUuidNameInput);
+            }));
+    }
+
+    private void OnNewUuidInputChanged(object sender, TextChangedEventArgs e) => UpdateNewUuidPlaceholders();
+
+    private void UpdateNewUuidPlaceholders()
+    {
+        NewUuidNamePlaceholder.Visibility = string.IsNullOrEmpty(NewUuidNameInput.Text)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        NewUuidValuePlaceholder.Visibility = string.IsNullOrEmpty(NewUuidValueInput.Text)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void OnNewUuidInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            SaveNewUuidFromBar();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            UuidAddBar.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnSaveNewUuidClick(object sender, RoutedEventArgs e) => SaveNewUuidFromBar();
+
+    private void OnCancelNewUuidClick(object sender, RoutedEventArgs e)
+    {
+        UuidAddBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void SaveNewUuidFromBar()
+    {
+        var name = (NewUuidNameInput.Text ?? string.Empty).Trim();
+        var uuid = (NewUuidValueInput.Text ?? string.Empty).Trim();
+
+        if (string.IsNullOrEmpty(name))
+        {
+            ShowTransientStatus("Adj meg egy nevet a UUID-nak!", isError: true);
+            NewUuidNameInput.Focus();
+            return;
+        }
+        if (string.IsNullOrEmpty(uuid))
+        {
+            ShowTransientStatus("Add meg a UUID értéket!", isError: true);
+            NewUuidValueInput.Focus();
+            return;
+        }
+
+        var added = _configService.AddUuidEntry(_config, name, uuid);
+        _activeUuidId = added.Id;
+        UuidAddBar.Visibility = Visibility.Collapsed;
+        UpdateUuidDropdownHeader();
+        RenderSteps();
+        ShowTransientStatus($"✓ UUID hozzáadva: {added.Name}");
+        _onConfigMutated?.Invoke();
+    }
+
+    private void OnCopyActiveUuidClick(object sender, RoutedEventArgs e)
+    {
+        var active = GetActiveUuidEntry();
+        if (active is null) return;
+
+        if (TryCopyToClipboard(active.Uuid))
+        {
+            ShowTransientStatus($"✓ UUID másolva ({active.Name})");
+        }
+        else
+        {
+            ShowTransientStatus("Nem sikerült a vágólapra másolni.", isError: true);
+        }
+    }
+
     private void OnCopyAllStepsClick(object sender, RoutedEventArgs e)
     {
         var active = GetActiveTemplate();
         if (active is null || active.Steps.Count == 0) return;
 
-        var combined = string.Join(Environment.NewLine, active.Steps.Select(s => s.Command));
+        var activeUuid = GetActiveUuidEntry();
+        var combined = string.Join(
+            Environment.NewLine,
+            active.Steps.Select(s => UuidSubstitutionHelper.ApplyUuid(s.Command, activeUuid?.Uuid)));
         if (TryCopyToClipboard(combined))
         {
             ShowTransientStatus($"✓ Összes ({active.Steps.Count} sor) másolva!");
